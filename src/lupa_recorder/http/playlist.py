@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 # Folga entre o espaçamento real de dois segmentos e o nominal (`segment_seconds`) dentro
 # da qual o espaçamento conta como a duração real do segmento. Os cortes são
@@ -35,6 +35,10 @@ class EntradaSegmento:
     url: str  # caminho já assinado (`/v1/seg/...?e=&s=`) — playlist não assina nada
     duration_ms: int | None = None  # medido (recover/ffprobe); None em captura normal
     partial: bool = False
+    # pontos de corte [[byte_offset, segundos], ...] (capture/fatias.py) + tamanho do arquivo:
+    # com os dois, o segmento sai em pedaços #EXT-X-BYTERANGE; sem, sai inteiro (como antes).
+    fatias: list[list[float]] | None = None
+    tamanho: int | None = None
 
 
 def _duracoes(
@@ -65,6 +69,26 @@ def _duracoes(
     return duracoes
 
 
+def _pedacos(entrada: EntradaSegmento, duracao: float) -> list[tuple[float, int, int | None, float]]:
+    """`[(segundos_desde_o_início, byte_inicial, tamanho_em_bytes | None, duração)]`. Sem
+    índice, um pedaço só, sem byte range (o segmento inteiro)."""
+    fatias = entrada.fatias or []
+    if len(fatias) < 2 or not entrada.tamanho:
+        return [(0.0, 0, None, duracao)]
+    cortes = [(int(pos), float(t)) for pos, t in fatias if 0 <= int(pos) < entrada.tamanho]
+    if len(cortes) < 2:
+        return [(0.0, 0, None, duracao)]
+    pedacos = []
+    for j, (pos, t) in enumerate(cortes):
+        if j + 1 < len(cortes):
+            prox_pos, prox_t = cortes[j + 1]
+            pedacos.append((t, pos, prox_pos - pos, round(max(prox_t - t, 0.001), 3)))
+        else:
+            # o último vai até o fim do arquivo e do segmento
+            pedacos.append((t, pos, entrada.tamanho - pos, round(max(duracao - t, 0.1), 3)))
+    return pedacos
+
+
 def montar_playlist(
     entradas: list[EntradaSegmento],
     *,
@@ -76,9 +100,16 @@ def montar_playlist(
     duracoes = _duracoes(entradas, segment_seconds, tolerancia_s, agora)
     target = math.ceil(max(duracoes)) if duracoes else segment_seconds
 
+    com_fatias = any(e.fatias and len(e.fatias) > 1 and e.tamanho for e in entradas)
+    pedacos_por_entrada = [_pedacos(e, duracoes[i]) for i, e in enumerate(entradas)]
+    maior = max((d for lista in pedacos_por_entrada for _, _, _, d in lista), default=0.0)
+    if com_fatias:
+        target = math.ceil(maior) if maior else target
+
     linhas = [
         "#EXTM3U",
-        "#EXT-X-VERSION:3",
+        # v4 = #EXT-X-BYTERANGE (pedaços do mesmo arquivo)
+        f"#EXT-X-VERSION:{4 if com_fatias else 3}",
         f"#EXT-X-PLAYLIST-TYPE:{'EVENT' if dia_corrente else 'VOD'}",
         f"#EXT-X-TARGETDURATION:{target}",
         "#EXT-X-MEDIA-SEQUENCE:0",
@@ -88,11 +119,13 @@ def montar_playlist(
     for i, entrada in enumerate(entradas):
         if i > 0:
             linhas.append("#EXT-X-DISCONTINUITY")
-        linhas.append(
-            f"#EXT-X-PROGRAM-DATE-TIME:{entrada.started_at.isoformat(timespec='milliseconds')}"
-        )
-        linhas.append(f"#EXTINF:{duracoes[i]:.3f},")
-        linhas.append(entrada.url)
+        for offset_s, inicio_byte, tamanho, dur in pedacos_por_entrada[i]:
+            momento = entrada.started_at + timedelta(seconds=offset_s)
+            linhas.append(f"#EXT-X-PROGRAM-DATE-TIME:{momento.isoformat(timespec='milliseconds')}")
+            linhas.append(f"#EXTINF:{dur:.3f},")
+            if tamanho is not None:
+                linhas.append(f"#EXT-X-BYTERANGE:{tamanho}@{inicio_byte}")
+            linhas.append(entrada.url)
 
     if not dia_corrente:
         linhas.append("#EXT-X-ENDLIST")

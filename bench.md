@@ -140,3 +140,16 @@ Achados:
 - A TV box desenha por cima da imagem (relógio, medidor de rede "534KB/S", aviso "Media Center parou") e isso vai pro acervo e pro clipe. Desligar no aparelho; detectar tela congelada/preta é ideia pós-MVP (`freezedetect`/`blackdetect`).
 - A placa só abre para **um processo por vez** — por isso o ao vivo sai do mesmo ffmpeg.
 - Para 10 placas numa máquina: ~15 núcleos de x264 + banda USB 2.0 compartilhada → exige encoder por hardware e placas MS2130 (USB 3.0) ou controladora PCIe dedicada (GRV-09).
+
+## Playlist em pedaços — 0.2.3 (01/12/2026)
+
+Achado em produção: o Estúdio demorava dezenas de segundos para tocar e a cada clique, porque o
+player baixava o segmento de 4 min inteiro (67 MB na placa HDMI) do servidor de casa, pela
+Tailscale e pelo repasse da VM1. Agora cada segmento é indexado (`ffprobe` dos pacotes de vídeo,
+cortes em quadro-chave a cada ~6 s; rádio em qualquer pacote de áudio) e a playlist usa
+`#EXT-X-BYTERANGE` sobre o mesmo arquivo.
+
+Teste com hls.js real (WebKit e Firefox, Playwright) sobre `.ts` gerados pelo ffmpeg 7.1:
+maior pedido **1,5 MB** (antes: o arquivo inteiro), pedaços começando no meio do arquivo tocam
+normalmente, salto no segundo exato preservado. Segmentos antigos são indexados em segundo plano
+(últimos 2 dias, 20 por ciclo); se o `ffprobe` falhar, o segmento sai inteiro como antes.

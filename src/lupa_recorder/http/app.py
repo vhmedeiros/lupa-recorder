@@ -134,6 +134,16 @@ def url_ao_vivo_assinada(ctx: ContextoServidor, slug: str, *, ttl_s: int = TTL_P
     return f"/v1/live/{slug}/index.m3u8?{query}"
 
 
+def _ler_fatias(bruto: str | None) -> list[list[float]] | None:
+    if not bruto:
+        return None
+    try:
+        dados = json.loads(bruto)
+    except ValueError:
+        return None
+    return dados if isinstance(dados, list) else None
+
+
 def _data_dos_thumbs(resto: str) -> str | None:
     """A data (= escopo) de um path de miniatura: primeiro componente, ou o stem de
     `{data}.vtt`."""
@@ -433,6 +443,8 @@ class _HandlerHttp(BaseHTTPRequestHandler):
                     url=url_seg,
                     duration_ms=seg.duration_ms,
                     partial=seg.state == SegmentState.partial,
+                    fatias=_ler_fatias(seg.fatias),
+                    tamanho=seg.bytes,
                 )
             )
 

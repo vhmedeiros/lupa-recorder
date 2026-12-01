@@ -27,8 +27,11 @@ dessa rodada (YouTube com deno, uv + versões fixas, journal persistente, duraç
 captura) e já roda no servidor de casa. A 0.2.1 (MVP de 20/12) traz a **placa de captura HDMI**
 (`protocol=v4l2`, encode x264), o **ao vivo** por canal (`/v1/live/<fonte>/index.m3u8`, ~6–10 s de
 atraso, abre no VLC), o resumo do dia (`/v1/day`) e URLs relativas (para o repasse da Lupa).
-A 0.2.2 manda **heartbeat** à Lupa (seção `[lupa]` no `agent.toml`). DVB (1.3) adiado sem
-previsão (GRV-01). 296 testes.
+A 0.2.2 manda **heartbeat** à Lupa (seção `[lupa]` no `agent.toml`). A 0.2.3 entrega a
+playlist do dia em **pedaços de ~6 s** (`#EXT-X-BYTERANGE` sobre o mesmo `.ts`, cortes em
+quadro-chave indexados por `ffprobe`): o Estúdio começa a tocar e navega baixando ~1,5 MB por
+vez, não o segmento de 4 min inteiro. DVB (1.3) adiado sem
+previsão (GRV-01). 302 testes.
 Ver
 [`fase1-gravador-autonomo.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/fase1-gravador-autonomo.md)
 pro checklist completo.
