@@ -30,8 +30,10 @@ atraso, abre no VLC), o resumo do dia (`/v1/day`) e URLs relativas (para o repas
 A 0.2.2 manda **heartbeat** à Lupa (seção `[lupa]` no `agent.toml`). A 0.2.3 entrega a
 playlist do dia em **pedaços de ~6 s** (`#EXT-X-BYTERANGE` sobre o mesmo `.ts`, cortes em
 quadro-chave indexados por `ffprobe`): o Estúdio começa a tocar e navega baixando ~1,5 MB por
-vez, não o segmento de 4 min inteiro. DVB (1.3) adiado sem
-previsão (GRV-01). 302 testes.
+vez, não o segmento de 4 min inteiro. A 0.2.4 **corta os clipes pedidos no Estúdio**: pega o
+pedido na Lupa, corta com `-c copy` (MP4 na TV, M4A/MP3 no rádio), tira a capa e sobe direto
+no R2 por URL pré-assinada (`sync/clipes.py`). DVB (1.3) adiado sem
+previsão (GRV-01). 312 testes.
 Ver
 [`fase1-gravador-autonomo.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/fase1-gravador-autonomo.md)
 pro checklist completo.

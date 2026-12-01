@@ -1,0 +1,338 @@
+"""Corte de clipe pedido no Estúdio da Lupa (MVP 20/12/2026, item A3).
+
+A cada 5 s o gravador pergunta à Lupa (`GET /api/recorders/me/clip-jobs/next`) se há corte para
+fazer nas suas fontes. Para cada pedido:
+
+1. acha os segmentos de 4 min que cobrem `[início, fim]` no catálogo (recusa se o trecho tem
+   buraco; se o fim ainda está sendo gravado, espera até ~6 min);
+2. protege esses segmentos do GC durante o corte (`hold_until`);
+3. corta com `ffmpeg -f concat ... -c copy` — sem recodificar (o acervo é o bit original);
+   TV → MP4, rádio → M4A (AAC) ou MP3, conforme o codec gravado;
+4. TV: tira a capa no meio do clipe;
+5. pede URLs pré-assinadas e sobe o clipe e a capa **direto no R2** (nada passa pela Lupa);
+6. avisa a Lupa (`result`), que cria o Recording e um Clipping por cliente — ou `fail` com o
+   motivo, que aparece no Estúdio.
+
+A precisão do corte é de quadro-chave: o `-ss` antes da entrada começa no quadro-chave anterior
+ao início marcado (≤ 2 s na placa HDMI; o GOP da fonte nas de rede) — o clipe nunca perde o
+começo da fala.
+
+Funções puras (`escolher_trecho`, `comando_corte`) testadas sem ffmpeg; o laço recebe HTTP e
+subprocesso injetáveis.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from lupa_recorder import __version__
+from lupa_recorder.catalog.models import Segment, SegmentState, definir_hold_until
+from lupa_recorder.catalog.recover import obter_duracao_ms_via_ffprobe
+from lupa_recorder.config import Config, SourceConfig
+from lupa_recorder.ferramentas import localizar
+
+logger = logging.getLogger(__name__)
+
+INTERVALO_S = 5
+ESPERA_MAX_S = 6 * 60  # fim do clipe ainda sendo gravado: espera o segmento fechar
+TOLERANCIA_BURACO_S = 10.0
+TIMEOUT_HTTP_S = 30
+
+
+class ErroCorte(Exception):
+    """Motivo pronto para mostrar ao operador no Estúdio."""
+
+
+class AindaGravando(Exception):
+    """O fim do trecho está num segmento que ainda não fechou."""
+
+
+@dataclass
+class Trecho:
+    arquivos: list[Path]
+    deslocamento_s: float  # do início do 1º arquivo até o início do clipe
+    duracao_s: float
+    segmentos: list[Segment]
+
+
+# ── escolha dos segmentos (pura) ──────────────────────────────────────────────
+
+
+def _local(instante: datetime) -> datetime:
+    """O catálogo guarda hora local sem fuso; a Lupa manda instante com fuso."""
+    return instante.astimezone().replace(tzinfo=None)
+
+
+def escolher_trecho(
+    segmentos: list[Segment], inicio: datetime, fim: datetime, *, nominal_s: int
+) -> Trecho:
+    """`segmentos` da fonte, em ordem. Devolve os arquivos que cobrem o trecho ou explica por
+    que não dá."""
+    ini, fi = _local(inicio), _local(fim)
+    cobrem = []
+    for seg in segmentos:
+        comeco = datetime.fromisoformat(seg.started_at)
+        dur = (seg.duration_ms / 1000) if seg.duration_ms else nominal_s
+        if comeco + timedelta(seconds=dur) > ini and comeco < fi:
+            cobrem.append((comeco, dur, seg))
+
+    if not cobrem:
+        ultimo = max((datetime.fromisoformat(s.started_at) for s in segmentos), default=None)
+        if ultimo is not None and fi > ultimo:
+            raise AindaGravando
+        raise ErroCorte("Não há gravação neste trecho (expirada ou não gravada).")
+    for _, _, seg in cobrem:
+        if seg.state == SegmentState.purged:
+            raise ErroCorte("Parte do trecho já foi apagada do gravador (passou do prazo do acervo).")
+
+    primeiro_ini, _, _ = cobrem[0]
+    if primeiro_ini > ini + timedelta(seconds=TOLERANCIA_BURACO_S):
+        raise ErroCorte("O começo do trecho caiu num buraco da gravação — ajuste o início.")
+    for (a_ini, a_dur, _), (b_ini, _, _) in zip(cobrem, cobrem[1:], strict=False):
+        if (b_ini - (a_ini + timedelta(seconds=a_dur))).total_seconds() > TOLERANCIA_BURACO_S:
+            raise ErroCorte("O trecho tem um buraco na gravação no meio — divida em dois clipes.")
+    ultimo_ini, ultimo_dur, _ = cobrem[-1]
+    if ultimo_ini + timedelta(seconds=ultimo_dur) < fi - timedelta(seconds=TOLERANCIA_BURACO_S):
+        raise AindaGravando
+
+    return Trecho(
+        arquivos=[Path(seg.path) for _, _, seg in cobrem],
+        deslocamento_s=max(0.0, (ini - primeiro_ini).total_seconds()),
+        duracao_s=(fi - ini).total_seconds(),
+        segmentos=[seg for _, _, seg in cobrem],
+    )
+
+
+def comando_corte(
+    ffmpeg: str, lista: Path, saida: Path, trecho: Trecho, *, kind: str, formato_audio: str
+) -> list[str]:
+    cmd = [
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-f", "concat", "-safe", "0",
+        "-ss", f"{trecho.deslocamento_s:.3f}",
+        "-i", str(lista),
+        "-t", f"{trecho.duracao_s:.3f}",
+    ]
+    if kind == "tv":
+        cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", "-f", "mp4"]
+    elif formato_audio == "mp3":
+        cmd += ["-map", "0:a:0", "-c", "copy", "-f", "mp3"]
+    else:
+        cmd += ["-map", "0:a:0", "-c", "copy", "-movflags", "+faststart", "-f", "mp4"]
+    return [*cmd, str(saida)]
+
+
+def extensao(kind: str, formato_audio: str) -> str:
+    if kind == "tv":
+        return "mp4"
+    return "mp3" if formato_audio == "mp3" else "m4a"
+
+
+# ── HTTP com a Lupa ───────────────────────────────────────────────────────────
+
+
+def chamar_lupa(url_base: str, chave: str, metodo: str, caminho: str, corpo: dict | None = None) -> tuple[int, dict]:
+    req = urllib.request.Request(
+        f"{url_base}/api/recorders/me/clip-jobs{caminho}",
+        data=json.dumps(corpo).encode() if corpo is not None else None,
+        headers={
+            "X-Recorder-Key": chave,
+            "Content-Type": "application/json",
+            "User-Agent": f"lupa-recorder/{__version__}",
+        },
+        method=metodo,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_HTTP_S) as resp:
+            bruto = resp.read()
+            return resp.status, (json.loads(bruto) if bruto else {})
+    except urllib.error.HTTPError as exc:
+        return exc.code, {}
+
+
+def enviar_arquivo(url: str, caminho: Path, content_type: str) -> None:
+    """PUT direto no R2 (URL pré-assinada pela Lupa). O Content-Type tem que ser o assinado."""
+    tamanho = caminho.stat().st_size
+    with caminho.open("rb") as arquivo:
+        req = urllib.request.Request(
+            url, data=arquivo, method="PUT",
+            headers={"Content-Type": content_type, "Content-Length": str(tamanho)},
+        )
+        with urllib.request.urlopen(req, timeout=max(120, tamanho // 250_000)) as resp:
+            if resp.status not in (200, 201, 204):
+                raise ErroCorte(f"o R2 recusou o envio (HTTP {resp.status})")
+
+
+# ── o corte de um job ─────────────────────────────────────────────────────────
+
+
+def _rodar(cmd: list[str], timeout: float) -> None:
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if proc.returncode != 0:
+        raise ErroCorte(f"ffmpeg falhou: {(proc.stderr or '').strip()[-300:]}")
+
+
+def _formato_audio(ffprobe: str | None, arquivo: Path) -> str:
+    if not ffprobe:
+        return "aac"
+    try:
+        saida = subprocess.run(
+            [ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name",
+             "-of", "csv=p=0", str(arquivo)],
+            capture_output=True, text=True, timeout=15,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return "aac"
+    return "mp3" if saida.startswith("mp3") else "aac"
+
+
+def cortar_e_enviar(job: dict, fonte: SourceConfig, trecho: Trecho, pasta: Path, presign: Callable[[str, bool], dict], *, rodar=_rodar, enviar=enviar_arquivo) -> dict:
+    """Corta, tira a capa, sobe tudo e devolve o corpo do `result`. Bloqueante (rode numa thread)."""
+    ffmpeg = localizar("ffmpeg")
+    if not ffmpeg:
+        raise ErroCorte("ffmpeg não encontrado no gravador.")
+    ffprobe = localizar("ffprobe")
+    formato_audio = "aac" if fonte.kind == "tv" else _formato_audio(ffprobe, trecho.arquivos[0])
+    ext = extensao(str(fonte.kind), formato_audio)
+
+    lista = pasta / "lista.txt"
+    lista.write_text("".join(f"file '{a}'\n" for a in trecho.arquivos))
+    saida = pasta / f"clipe.{ext}"
+    rodar(comando_corte(ffmpeg, lista, saida, trecho, kind=str(fonte.kind), formato_audio=formato_audio),
+          timeout=max(120, trecho.duracao_s))
+    if not saida.exists() or saida.stat().st_size == 0:
+        raise ErroCorte("o corte não gerou arquivo.")
+
+    capa = None
+    if fonte.kind == "tv":
+        capa = pasta / "capa.jpg"
+        try:
+            rodar([ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                   "-ss", f"{trecho.duracao_s / 2:.3f}", "-i", str(saida),
+                   "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "3", str(capa)], timeout=60)
+        except ErroCorte:
+            capa = None  # sem capa não impede o clipe
+        if capa is not None and not capa.exists():
+            capa = None
+
+    urls = presign(ext, capa is not None)
+    enviar(urls["video"]["url"], saida, urls["video"]["content_type"])
+    if capa is not None and urls.get("capa"):
+        enviar(urls["capa"]["url"], capa, urls["capa"]["content_type"])
+
+    return {
+        "video_key": urls["video"]["key"],
+        "capa_key": urls["capa"]["key"] if capa is not None and urls.get("capa") else None,
+        "bytes": saida.stat().st_size,
+        "duracao_ms": obter_duracao_ms_via_ffprobe(saida),
+    }
+
+
+# ── o laço ────────────────────────────────────────────────────────────────────
+
+
+def _segmentos_da_fonte(conn: sqlite3.Connection, slug: str, inicio: datetime, fim: datetime) -> list[Segment]:
+    """Segmentos do dia anterior ao início até o dia do fim — barato e cobre a virada."""
+    from lupa_recorder.catalog.models import listar_segmentos_do_dia
+
+    dias = {(_local(inicio) - timedelta(days=1)).date(), _local(inicio).date(), _local(fim).date()}
+    lista: list[Segment] = []
+    for dia in sorted(dias):
+        lista += listar_segmentos_do_dia(conn, slug, dia.isoformat(), incluir_purgados=True)
+    return sorted(lista, key=lambda s: s.started_at)
+
+
+async def processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, http=chamar_lupa, cortar=cortar_e_enviar, sleep=asyncio.sleep, espera_max_s: float = ESPERA_MAX_S) -> None:
+    lupa = cfg.agent.lupa
+    assert lupa is not None
+    job_id = job["id"]
+
+    def falhar(motivo: str) -> None:
+        logger.warning("clipe #%s falhou: %s", job_id, motivo)
+        http(lupa.url, lupa.recorder_key, "POST", f"/{job_id}/fail", {"erro": motivo})
+
+    fonte = next((f for f in cfg.channels.sources if f.slug == job["fonte"]), None)
+    if fonte is None:
+        return falhar(f"a fonte {job['fonte']!r} não existe mais neste gravador.")
+    inicio = datetime.fromisoformat(job["inicio"].replace("Z", "+00:00"))
+    fim = datetime.fromisoformat(job["fim"].replace("Z", "+00:00"))
+
+    esperado = 0.0
+    while True:
+        try:
+            trecho = escolher_trecho(_segmentos_da_fonte(conn, fonte.slug, inicio, fim), inicio, fim, nominal_s=fonte.segment_seconds)
+            break
+        except AindaGravando:
+            if esperado >= espera_max_s:
+                return falhar("O fim do trecho ainda não foi gravado. Tente de novo em alguns minutos.")
+            await sleep(15)
+            esperado += 15
+        except ErroCorte as exc:
+            return falhar(str(exc))
+
+    protegido_ate = (datetime.now() + timedelta(hours=1)).isoformat(timespec="seconds")
+    for seg in trecho.segmentos:
+        definir_hold_until(conn, seg.source_slug, seg.started_at, protegido_ate)
+
+    def presign(ext: str, com_capa: bool) -> dict:
+        status, corpo = http(lupa.url, lupa.recorder_key, "POST", f"/{job_id}/presign", {"ext": ext, "com_capa": com_capa})
+        if status != 200:
+            raise ErroCorte(f"a Lupa não liberou o envio (HTTP {status}).")
+        return corpo
+
+    pasta = Path(tempfile.mkdtemp(prefix=f"clipe-{job_id}-", dir=cfg.agent.paths.data_root))
+    try:
+        resultado = await asyncio.to_thread(cortar, job, fonte, trecho, pasta, presign)
+    except (ErroCorte, OSError, subprocess.SubprocessError, urllib.error.URLError) as exc:
+        return falhar(str(exc) or exc.__class__.__name__)
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)
+    status, _ = http(lupa.url, lupa.recorder_key, "POST", f"/{job_id}/result", resultado)
+    if status != 200:
+        logger.error("clipe #%s: a Lupa recusou o resultado (HTTP %s)", job_id, status)
+    else:
+        logger.info("clipe #%s pronto (%s bytes)", job_id, resultado["bytes"])
+
+
+async def executar_loop(cfg: Config, conn: sqlite3.Connection, stop_event: asyncio.Event, *, http=chamar_lupa, sleep=asyncio.sleep) -> None:
+    lupa = cfg.agent.lupa
+    if lupa is None:
+        return
+    falhas = 0
+    while not stop_event.is_set():
+        try:
+            status, job = await asyncio.to_thread(http, lupa.url, lupa.recorder_key, "GET", "/next")
+            falhas = 0
+            if status == 200:
+                await processar_job(cfg, conn, job, http=http, sleep=sleep)
+                continue  # pode haver outro na fila
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            falhas += 1
+            if falhas == 1 or falhas % 60 == 0:
+                logger.warning("cortes: não consegui falar com a Lupa (%s)", exc)
+        except Exception:
+            logger.exception("cortes: erro inesperado")
+        await _dormir_ou_parar(sleep, INTERVALO_S, stop_event)
+
+
+async def _dormir_ou_parar(sleep, segundos: float, stop_event: asyncio.Event) -> None:
+    parar = asyncio.ensure_future(stop_event.wait())
+    dormir = asyncio.ensure_future(sleep(segundos))
+    try:
+        await asyncio.wait({parar, dormir}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for t in (parar, dormir):
+            if not t.done():
+                t.cancel()
