@@ -147,3 +147,26 @@ async def test_processar_job_explica_a_falha(ambiente):
 async def test_laco_sem_secao_lupa_nao_faz_nada(ambiente):
     cfg, *_ = ambiente
     await asyncio.wait_for(clipes.executar_loop(cfg, None, asyncio.Event()), timeout=2)
+
+
+
+async def test_destino_vm1_completa_a_url_relativa_com_a_da_lupa(ambiente):
+    cfg, conn = _cfg(ambiente)
+    for seg in SEGS:
+        inserir_segmento(conn, seg)
+
+    def http(url, chave, metodo, caminho, corpo=None):
+        if caminho.endswith("/presign"):
+            return 200, {"video": {"url": "/api/recorders/clipes-upload/tok", "key": "clipes-vm/x.mp4", "content_type": "video/mp4"}}
+        return 200, {}
+
+    vistos = {}
+
+    def cortar(job, fonte, trecho, pasta, presign):
+        vistos.update(presign("mp4", False))
+        return {"video_key": "clipes-vm/x.mp4", "bytes": 1}
+
+    job = {"id": 3, "fonte": "tv-band", "inicio": _t("14:01:00").isoformat(), "fim": _t("14:02:00").isoformat()}
+    await clipes.processar_job(cfg, conn, job, http=http, cortar=cortar)
+    assert vistos["video"]["url"] == "https://lupa/api/recorders/clipes-upload/tok"
+    conn.close()

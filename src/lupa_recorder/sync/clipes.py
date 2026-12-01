@@ -9,7 +9,9 @@ fazer nas suas fontes. Para cada pedido:
 3. corta com `ffmpeg -f concat ... -c copy` — sem recodificar (o acervo é o bit original);
    TV → MP4, rádio → M4A (AAC) ou MP3, conforme o codec gravado;
 4. TV: tira a capa no meio do clipe;
-5. pede URLs pré-assinadas e sobe o clipe e a capa **direto no R2** (nada passa pela Lupa);
+5. pede as URLs de envio e sobe o clipe e a capa — **direto no R2** (URL pré-assinada, nada passa
+   pela Lupa) ou, se a Lupa estiver com `CLIPES_DESTINO=vm1`, para a própria Lupa (URL relativa,
+   completada com `[lupa].url`), que grava no disco da VM1;
 6. avisa a Lupa (`result`), que cria o Recording e um Clipping por cliente — ou `fail` com o
    motivo, que aparece no Estúdio.
 
@@ -290,6 +292,11 @@ async def processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, htt
         status, corpo = http(lupa.url, lupa.recorder_key, "POST", f"/{job_id}/presign", {"ext": ext, "com_capa": com_capa})
         if status != 200:
             raise ErroCorte(f"a Lupa não liberou o envio (HTTP {status}).")
+        # destino "vm1" (CLIPES_DESTINO na Lupa): a URL vem relativa — o arquivo vai para a própria
+        # Lupa, que grava no disco da VM1. Destino "r2": URL absoluta pré-assinada do bucket.
+        for arquivo in (corpo.get("video"), corpo.get("capa")):
+            if arquivo and arquivo.get("url", "").startswith("/"):
+                arquivo["url"] = lupa.url + arquivo["url"]
         return corpo
 
     pasta = Path(tempfile.mkdtemp(prefix=f"clipe-{job_id}-", dir=cfg.agent.paths.data_root))
