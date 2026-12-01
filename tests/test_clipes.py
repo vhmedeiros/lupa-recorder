@@ -1,0 +1,172 @@
+"""Corte de clipe pedido no Estúdio (MVP 20/12, A3) — escolha do trecho, comando e fluxo."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from lupa_recorder.catalog.db import conectar
+from lupa_recorder.catalog.models import Segment, SegmentState, inserir_segmento, listar_segmentos
+from lupa_recorder.config import LupaConfig, SourceConfig
+from lupa_recorder.sync import clipes
+from lupa_recorder.sync.clipes import (
+    AindaGravando,
+    ErroCorte,
+    comando_corte,
+    escolher_trecho,
+    extensao,
+)
+
+
+def _seg(hhmm: str, *, estado=SegmentState.ready, dur_ms=240_000, dia="2026-12-01"):
+    return Segment(source_slug="tv-band", path=f"/acervo/tv-band/{dia}/{hhmm.replace(':', '')}00.ts",
+                   started_at=f"{dia}T{hhmm}:00", bytes=1, state=estado, duration_ms=dur_ms)
+
+
+def _t(hhmmss: str) -> datetime:
+    return datetime.fromisoformat(f"2026-12-01T{hhmmss}").astimezone()  # instante com fuso, como a Lupa manda
+
+
+SEGS = [_seg("14:00"), _seg("14:04"), _seg("14:08")]
+
+
+def test_trecho_que_atravessa_dois_segmentos():
+    t = escolher_trecho(SEGS, _t("14:03:30"), _t("14:05:00"), nominal_s=240)
+    assert [p.name for p in t.arquivos] == ["140000.ts", "140400.ts"]
+    assert t.deslocamento_s == 210 and t.duracao_s == 90
+
+
+def test_buraco_no_meio_recusa():
+    segs = [_seg("14:00"), _seg("14:08")]
+    with pytest.raises(ErroCorte, match="buraco"):
+        escolher_trecho(segs, _t("14:02:00"), _t("14:09:00"), nominal_s=240)
+
+
+def test_inicio_num_buraco_recusa():
+    with pytest.raises(ErroCorte, match="começo"):
+        escolher_trecho([_seg("14:08")], _t("14:05:00"), _t("14:09:00"), nominal_s=240)
+
+
+def test_fim_ainda_sendo_gravado_espera():
+    with pytest.raises(AindaGravando):
+        escolher_trecho(SEGS, _t("14:10:00"), _t("14:14:00"), nominal_s=240)
+
+
+def test_trecho_apagado_recusa():
+    segs = [_seg("14:00", estado=SegmentState.purged), _seg("14:04")]
+    with pytest.raises(ErroCorte, match="apagada"):
+        escolher_trecho(segs, _t("14:01:00"), _t("14:05:00"), nominal_s=240)
+
+
+def test_comando_por_tipo_de_midia():
+    t = escolher_trecho(SEGS, _t("14:01:00"), _t("14:02:00"), nominal_s=240)
+    tv = comando_corte("ffmpeg", Path("l.txt"), Path("o.mp4"), t, kind="tv", formato_audio="aac")
+    assert tv[tv.index("-ss") + 1] == "60.000" and tv[tv.index("-t") + 1] == "60.000"
+    assert tv.index("-ss") < tv.index("-i")  # -ss antes da entrada: começa no quadro-chave anterior
+    assert "copy" in tv and "+faststart" in tv and tv[-2] == "mp4"
+    mp3 = comando_corte("ffmpeg", Path("l.txt"), Path("o.mp3"), t, kind="radio", formato_audio="mp3")
+    assert mp3[-2] == "mp3" and "0:v:0" not in mp3
+    assert (extensao("tv", "aac"), extensao("radio", "mp3"), extensao("radio", "aac")) == ("mp4", "mp3", "m4a")
+
+
+def test_cortar_e_enviar_sobe_clipe_e_capa(tmp_path, monkeypatch):
+    monkeypatch.setattr(clipes, "localizar", lambda nome: f"/usr/bin/{nome}")
+    monkeypatch.setattr(clipes, "obter_duracao_ms_via_ffprobe", lambda _p: 60_000)
+    fonte = SourceConfig(id=1, slug="tv-band", kind="tv", protocol="hls", url="http://x")
+    t = escolher_trecho(SEGS, _t("14:01:00"), _t("14:02:00"), nominal_s=240)
+
+    def rodar(cmd, timeout):
+        Path(cmd[-1]).write_bytes(b"x" * 10)  # finge que o ffmpeg gerou o arquivo
+
+    enviados, pedidos = [], []
+
+    def presign(ext, com_capa):
+        pedidos.append((ext, com_capa))
+        return {"video": {"url": "https://r2/v", "key": "recordings/clips/2026/12/7.mp4", "content_type": "video/mp4"},
+                "capa": {"url": "https://r2/c", "key": "recordings/clips/2026/12/7-capa.jpg", "content_type": "image/jpeg"}}
+
+    resultado = clipes.cortar_e_enviar({"id": 7}, fonte, t, tmp_path, presign, rodar=rodar,
+                                       enviar=lambda url, caminho, ct: enviados.append((url, caminho.name, ct)))
+    assert pedidos == [("mp4", True)]
+    assert enviados == [("https://r2/v", "clipe.mp4", "video/mp4"), ("https://r2/c", "capa.jpg", "image/jpeg")]
+    assert resultado == {"video_key": "recordings/clips/2026/12/7.mp4", "capa_key": "recordings/clips/2026/12/7-capa.jpg",
+                         "bytes": 10, "duracao_ms": 60_000}
+    assert "file '/acervo/tv-band/2026-12-01/140000.ts'" in (tmp_path / "lista.txt").read_text()
+
+
+def _cfg(ambiente):
+    cfg, data_root, system_root = ambiente
+    cfg.agent.lupa = LupaConfig(url="https://lupa", recorder_key="lrk_" + "x" * 40)
+    cfg.channels.sources.append(SourceConfig(id=9, slug="tv-band", kind="tv", protocol="hls", url="http://x"))
+    return cfg, conectar(system_root / "c.sqlite3")
+
+
+async def test_processar_job_conclui_e_protege_segmentos(ambiente):
+    cfg, conn = _cfg(ambiente)
+    for seg in SEGS:
+        inserir_segmento(conn, seg)
+    chamadas = []
+
+    def http(url, chave, metodo, caminho, corpo=None):
+        chamadas.append((metodo, caminho, corpo))
+        return 200, {}
+
+    job = {"id": 7, "fonte": "tv-band", "inicio": _t("14:01:00").isoformat(), "fim": _t("14:05:00").isoformat()}
+    await clipes.processar_job(cfg, conn, job, http=http, cortar=lambda *a: {"video_key": "k", "bytes": 1})
+    assert chamadas[-1] == ("POST", "/7/result", {"video_key": "k", "bytes": 1})
+    protegidos = [s.hold_until for s in listar_segmentos(conn) if s.hold_until]
+    assert len(protegidos) == 2  # os dois segmentos do trecho, contra o GC durante o corte
+    conn.close()
+
+
+async def test_processar_job_explica_a_falha(ambiente):
+    cfg, conn = _cfg(ambiente)
+    chamadas = []
+
+    def http(url, chave, metodo, caminho, corpo=None):
+        chamadas.append((caminho, corpo))
+        return 200, {}
+
+    async def sem_espera(_s):
+        pass
+
+    job = {"id": 8, "fonte": "nao-existe", "inicio": _t("14:01:00").isoformat(), "fim": _t("14:02:00").isoformat()}
+    await clipes.processar_job(cfg, conn, job, http=http)
+    assert chamadas[-1][0] == "/8/fail" and "não existe" in chamadas[-1][1]["erro"]
+
+    inserir_segmento(conn, _seg("14:00"))
+    job = {"id": 9, "fonte": "tv-band", "inicio": _t("14:03:00").isoformat(), "fim": _t("14:06:00").isoformat()}
+    await clipes.processar_job(cfg, conn, job, http=http, sleep=sem_espera, espera_max_s=30)
+    assert chamadas[-1][0] == "/9/fail" and "ainda não foi gravado" in chamadas[-1][1]["erro"]
+    conn.close()
+
+
+async def test_laco_sem_secao_lupa_nao_faz_nada(ambiente):
+    cfg, *_ = ambiente
+    await asyncio.wait_for(clipes.executar_loop(cfg, None, asyncio.Event()), timeout=2)
+
+
+
+async def test_destino_vm1_completa_a_url_relativa_com_a_da_lupa(ambiente):
+    cfg, conn = _cfg(ambiente)
+    for seg in SEGS:
+        inserir_segmento(conn, seg)
+
+    def http(url, chave, metodo, caminho, corpo=None):
+        if caminho.endswith("/presign"):
+            return 200, {"video": {"url": "/api/recorders/clipes-upload/tok", "key": "clipes-vm/x.mp4", "content_type": "video/mp4"}}
+        return 200, {}
+
+    vistos = {}
+
+    def cortar(job, fonte, trecho, pasta, presign):
+        vistos.update(presign("mp4", False))
+        return {"video_key": "clipes-vm/x.mp4", "bytes": 1}
+
+    job = {"id": 3, "fonte": "tv-band", "inicio": _t("14:01:00").isoformat(), "fim": _t("14:02:00").isoformat()}
+    await clipes.processar_job(cfg, conn, job, http=http, cortar=cortar)
+    assert vistos["video"]["url"] == "https://lupa/api/recorders/clipes-upload/tok"
+    conn.close()

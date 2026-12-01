@@ -49,6 +49,7 @@ from lupa_recorder.http.app import (
 )
 from lupa_recorder.probe import ProbeError, ResultadoProbe, probe, resultado_para_json
 from lupa_recorder.retention.gc import executar_loop as executar_loop_gc
+from lupa_recorder.sync.clipes import executar_loop as executar_loop_cortes
 from lupa_recorder.sync.heartbeat import executar_loop as executar_loop_heartbeat
 from lupa_recorder.thumbs.manager import executar_loop as executar_loop_thumbs
 
@@ -388,8 +389,9 @@ async def _supervisionar_todas_as_fontes(cfg: Config) -> int:
         )
     )
 
-    # Heartbeat para a Lupa (MVP 20/12) — só com a seção [lupa] no agent.toml.
+    # Heartbeat e cortes de clipe pedidos no Estúdio (MVP 20/12) — só com [lupa] no agent.toml.
     if cfg.agent.lupa is not None:
+        tarefas.append(executar_loop_cortes(cfg, catalog_conn, stop_event))
         tarefas.append(
             executar_loop_heartbeat(
                 cfg,
