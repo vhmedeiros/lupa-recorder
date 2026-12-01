@@ -223,3 +223,31 @@ def test_pasta_by_path_e_aceita(tmp_path):
     assert SourceConfig(**PLACA).video_device == DEV
 
 
+
+
+# ── falha esperada de fonte não vira traceback ────────────────────────────────
+
+
+async def test_resolve_error_vira_evento_curto_sem_traceback(tmp_path, caplog):
+    import asyncio
+
+    from lupa_recorder.resolve.base import ResolveError
+
+    class ResolverQueFalha:
+        async def resolve(self, source):
+            raise ResolveError("yt-dlp falhou: WARNING x\nERROR: This live event will begin soon.")
+
+    stop = asyncio.Event()
+
+    async def dorme_e_para(_segundos):
+        stop.set()
+
+    sup = SourceSupervisor(
+        SourceConfig(**REDE), tmp_path / "acervo", resolver=ResolverQueFalha(), sleep=dorme_e_para
+    )
+    with caplog.at_level("WARNING"):
+        await sup.run_forever(stop)
+
+    assert "Traceback" not in caplog.text
+    assert "This live event will begin soon." in caplog.text
+    assert sup.tentativas == 1

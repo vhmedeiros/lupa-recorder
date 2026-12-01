@@ -35,7 +35,7 @@ from lupa_recorder.capture.segments import (
     ultimo_progresso_em,
 )
 from lupa_recorder.capture.strategies import criar_estrategia
-from lupa_recorder.capture.strategies.base import SourceStrategy
+from lupa_recorder.capture.strategies.base import SourceStrategy, StrategyError
 from lupa_recorder.catalog.models import (
     Event,
     Segment,
@@ -46,7 +46,7 @@ from lupa_recorder.catalog.models import (
 from lupa_recorder.catalog.recover import obter_duracao_ms_via_ffprobe
 from lupa_recorder.config import SourceConfig, SourceKind, UrlResolver
 from lupa_recorder.resolve import criar_resolver
-from lupa_recorder.resolve.base import ResolvedInput, Resolver
+from lupa_recorder.resolve.base import ResolvedInput, ResolveError, Resolver
 from lupa_recorder.thumbs.extract import extrair_miniaturas_do_segmento
 from lupa_recorder.thumbs.manager import pasta_thumbs_do_dia
 
@@ -179,6 +179,15 @@ class SourceSupervisor:
         while not stop_event.is_set():
             try:
                 resultado = await self._ciclo(stop_event)
+            except (ResolveError, StrategyError) as exc:
+                # falha ESPERADA de fonte (live do YouTube que ainda não começou, URL que não
+                # resolve, placa desconectada): uma linha de log, sem traceback — achado de
+                # campo 01/12/2026, a TV Assembleia fora de sessão enchia o journal com um
+                # traceback inteiro a cada tentativa. Segue o mesmo backoff de qualquer queda.
+                self._evento("fonte_indisponivel", str(exc).strip().splitlines()[-1][:500])
+                resultado = ResultadoCiclo(
+                    motivo=MotivoParada.processo_morreu, tentativas_desde_ultimo_sucesso=self.tentativas
+                )
             except Exception as exc:
                 # qualquer coisa inesperada (ffmpeg ausente, bug de resolver, o que for)
                 # não pode derrubar o processo inteiro — as outras fontes continuam
