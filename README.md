@@ -20,10 +20,12 @@ máquinas com ciclo de release próprio, precisa ser leve).
 
 ## Status
 
-🟡 Fase 1 em andamento — **código de todas as sub-etapas de rede pronto** (0, 1.1, 1.2, 1.4, 1.5,
-1.6, 1.7, 1.8). `bootstrap.sh` + `doctor` verde validados numa VM Debian 12 limpa (2026-08-31);
-falta o teste de campo de 72h, o `bench` com fontes reais e a queda de energia. DVB (1.3) adiado
-sem previsão (GRV-01). 247 testes. Ver
+🟡 Fase 1 em fechamento — **código de todas as sub-etapas de rede pronto** (0, 1.1, 1.2, 1.4, 1.5,
+1.6, 1.7, 1.8). O servidor de casa gravou 44 dias seguidos (31/08 → 14/10/2026) com 99,8% de
+disponibilidade — 72h (C12) e virada de meia-noite (C8) aprovados. A 0.2.0 corrige os achados
+dessa rodada (YouTube com deno, uv + versões fixas, journal persistente, duração medida na
+captura); falta validá-la no servidor de casa. DVB (1.3) adiado sem previsão (GRV-01). 261 testes.
+Ver
 [`fase1-gravador-autonomo.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/fase1-gravador-autonomo.md)
 pro checklist completo.
 
@@ -39,13 +41,21 @@ pro checklist completo.
 
 ## Setup de desenvolvimento
 
+Tudo pelo [uv](https://docs.astral.sh/uv/) — sem `pip`/`venv` à mão. O Python (`.python-version`),
+as dependências diretas (`==` no `pyproject.toml`) e as transitivas (`uv.lock`) têm versão exata.
+
 ```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-pytest
-ruff check .
+uv sync                      # cria .venv com Python 3.11.18 + deps de dev, idêntico ao lock
+uv run pytest
+uv run ruff check .
+uv run lupa-recorder doctor --sem-rede
 ```
+
+Trocar a versão de algo é deliberado: `uv add 'pacote==X.Y'` (ou editar o pin e `uv lock`), rodar
+a suíte, commitar `pyproject.toml` + `uv.lock` juntos. O **yt-dlp** envelhece rápido (o YouTube
+muda e quebra versões antigas) — o `doctor` avisa quando passa de 60 dias; atualizar o pin, testar
+numa máquina e publicar uma release. Na máquina de campo, `install-release.sh` instala com
+`uv sync --frozen` (recusa lock desatualizado).
 
 ## `bench.md`
 

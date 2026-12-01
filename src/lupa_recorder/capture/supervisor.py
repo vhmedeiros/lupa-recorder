@@ -43,6 +43,7 @@ from lupa_recorder.catalog.models import (
     marcar_has_thumbnails,
     registrar_evento,
 )
+from lupa_recorder.catalog.recover import obter_duracao_ms_via_ffprobe
 from lupa_recorder.config import SourceConfig, SourceKind, UrlResolver
 from lupa_recorder.resolve import criar_resolver
 from lupa_recorder.resolve.base import ResolvedInput, Resolver
@@ -271,7 +272,10 @@ class SourceSupervisor:
 
             garantir_pastas_do_dia(self.data_root, self.source.slug)
             for promovido in promover_segmentos_prontos(self.data_root, self.source.slug):
-                self._catalogar_segmento(promovido)
+                # ffprobe numa thread: são ~100 ms por segmento de 4 min, mas o laço é
+                # compartilhado por todas as fontes e não pode travar esperando subprocesso.
+                duracao_ms = await asyncio.to_thread(self.medir_duracao_ms, promovido)
+                self._catalogar_segmento(promovido, duracao_ms)
                 self._agendar_thumbnails(promovido)
             progresso = ultimo_progresso_em(self.data_root, self.source.slug)
             if progresso is not None:
@@ -323,7 +327,12 @@ class SourceSupervisor:
             processo.send_signal(signal.SIGKILL)
             await processo.wait()
 
-    def _catalogar_segmento(self, caminho: Path) -> None:
+    # Achado de campo 01/12/2026: só o `recover` media a duração; na captura normal o
+    # `duration_ms` ficava NULL. A Fase 2 precisa da minutagem exata pra cortar clipe e a
+    # playlist usa a duração medida no #EXTINF quando existe. Trocável no teste.
+    medir_duracao_ms = staticmethod(obter_duracao_ms_via_ffprobe)
+
+    def _catalogar_segmento(self, caminho: Path, duracao_ms: int | None = None) -> None:
         if self.catalog_conn is None:
             return
         iniciado_em = started_at_do_arquivo(caminho)
@@ -336,6 +345,7 @@ class SourceSupervisor:
                     source_slug=self.source.slug,
                     path=str(caminho),
                     started_at=iniciado_em,
+                    duration_ms=duracao_ms,
                     bytes=caminho.stat().st_size,
                     archive_profile=self.source.archive_profile,
                 ),

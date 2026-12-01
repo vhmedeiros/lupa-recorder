@@ -22,6 +22,8 @@ DATA_ROOT="$ACERVO_MOUNT/$DATA_SUBDIR"
 SYSTEM_ROOT="/var/lib/lupa-recorder"
 OPT="/opt/lupa-recorder"
 LUPA_USER="${LUPA_USER:-lupa}"
+# Versão exata do uv (regra do projeto, 01/12/2026). Trocar = bump aqui + testar numa máquina.
+UV_VERSION="0.13.10"
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Precisa rodar como root (sudo)." >&2
@@ -29,20 +31,27 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 echo "== Pacotes =="
+# ffmpeg vem do apt: o Debian 12 mantém a 5.1.x fixa durante a vida da release (só correção
+# de segurança). O `doctor` mostra a versão em uso.
 apt-get update
-apt-get install -y ffmpeg curl chrony python3-venv
+apt-get install -y ffmpeg curl chrony
 
-echo "== yt-dlp (fontes protocol=youtube) =="
-# O apt do Debian 12 traz um yt-dlp velho demais pro YouTube atual — usa o zipapp oficial
-# (arch-independente: serve x86_64 e ARM64, só precisa do python3 que já instalamos).
-if ! command -v yt-dlp >/dev/null 2>&1; then
-  curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
-  chmod a+rx /usr/local/bin/yt-dlp
-  echo "yt-dlp instalado em /usr/local/bin/yt-dlp"
+echo "== uv $UV_VERSION (instala Python, yt-dlp e deno com versão fixa, via uv.lock) =="
+if [ "$(/usr/local/bin/uv --version 2>/dev/null | awk '{print $2}')" != "$UV_VERSION" ]; then
+  curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" \
+    | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
 else
-  echo "yt-dlp já no PATH, pulando."
+  echo "uv $UV_VERSION já instalado, pulando."
 fi
-yt-dlp --version 2>/dev/null || echo "⚠️  yt-dlp não executou — confira se python3 está no PATH."
+/usr/local/bin/uv --version
+
+# yt-dlp e deno agora vêm do uv.lock, dentro da release. O yt-dlp baixado como `latest` pelo
+# bootstrap antigo ficava parado na data da instalação (achado de campo 01/12/2026) — remove
+# pra não haver dois yt-dlp na máquina.
+if [ -f /usr/local/bin/yt-dlp ]; then
+  rm -f /usr/local/bin/yt-dlp
+  echo "removido /usr/local/bin/yt-dlp antigo (o da release fica em $OPT/current/bin/)."
+fi
 
 echo "== chrony (relógio — obrigatório, plano §1.8 / gap 2) =="
 systemctl enable --now chrony
@@ -95,7 +104,7 @@ chown -R "$LUPA_USER":"$LUPA_USER" "$DATA_ROOT" "$SYSTEM_ROOT"
 echo "  data_root   = $DATA_ROOT"
 echo "  system_root = $SYSTEM_ROOT"
 
-echo "== journald (limite de log) =="
+echo "== journald (log persistente + limite) =="
 install -d /etc/systemd/journald.conf.d
 install -m 0644 "$SCRIPT_DIR/journald-lupa-recorder.conf" /etc/systemd/journald.conf.d/lupa-recorder.conf
 systemctl restart systemd-journald
@@ -120,8 +129,8 @@ cat <<EOF
        sudo chown $LUPA_USER:$LUPA_USER $SYSTEM_ROOT/agent.toml $SYSTEM_ROOT/channels.yaml
        sudo chmod 600 $SYSTEM_ROOT/agent.toml    # tem segredo dentro
 
-  2. Instalar o release e apontar o symlink 'current' (aceita wheel, sdist ou o dir do repo):
-       sudo lupa-recorder-install-release 0.1.0 /caminho/pro/repo/lupa-recorder
+  2. Instalar o release e apontar o symlink 'current' (diretório do repo, com uv.lock):
+       sudo lupa-recorder-install-release 0.2.0 /caminho/pro/repo/lupa-recorder
 
   3. Conferir e ligar:
        sudo -u $LUPA_USER /opt/lupa-recorder/current/bin/lupa-recorder doctor

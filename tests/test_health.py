@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import socket
 import subprocess
+from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -12,6 +14,7 @@ from lupa_recorder.health.checks import (
     Status,
     _health_responde,
     _parsear_offset_chrony,
+    _url_de_video_avulso,
     checar_config,
     checar_ferramentas,
     checar_porta_http,
@@ -110,24 +113,84 @@ class TestFerramentas:
         assert {c.nome: c.status for c in cs}["yt-dlp"] == Status.aviso  # yt-dlp é só aviso
 
     def test_tudo_presente(self):
-        cs = checar_ferramentas(which=lambda nome: f"/usr/bin/{nome}")
+        cs = checar_ferramentas(
+            which=lambda nome: f"/usr/bin/{nome}",
+            rodar=lambda cmd: _cp(0, _VERSOES[Path(cmd[0]).name]),
+            hoje=date(2026, 12, 1),
+        )
+        assert all(c.status == Status.ok for c in cs)
+        detalhes = {c.nome: c.detalhe for c in cs}
+        assert detalhes["ffmpeg"].startswith("ffmpeg version 5.1.6")
+        assert detalhes["yt-dlp"] == "2026.11.23"
+
+    def test_yt_dlp_velho_e_aviso(self):
+        """Achado de campo 01/12/2026: a máquina rodava o yt-dlp de 19/08 e o YouTube quebrou."""
+        cs = checar_ferramentas(
+            which=lambda nome: f"/usr/bin/{nome}",
+            rodar=lambda cmd: _cp(0, "2026.08.19" if "yt-dlp" in cmd[0] else "x 1"),
+            hoje=date(2026, 12, 1),
+        )
+        c = {c.nome: c for c in cs}["yt-dlp"]
+        assert c.status == Status.aviso
+        assert "104 dias" in c.detalhe
+
+    def test_versao_ilegivel_nao_reprova(self):
+        def rodar(_cmd):
+            raise FileNotFoundError
+
+        cs = checar_ferramentas(which=lambda nome: f"/usr/bin/{nome}", rodar=rodar)
         assert all(c.status == Status.ok for c in cs)
 
-    def test_yt_dlp_ausente_com_fonte_youtube_e_falha(self):
-        from lupa_recorder.config import ChannelsConfig, Config, SourceConfig
-
-        fonte = SourceConfig(
-            id=1,
-            slug="tv-x",
-            kind="tv",
-            protocol="youtube",
-            url="https://www.youtube.com/watch?v=abc",
-            url_resolver="yt_dlp",
+    def test_deno_ausente_com_fonte_youtube_e_falha(self):
+        cfg = _cfg_youtube("https://www.youtube.com/@canal/live")
+        cs = checar_ferramentas(
+            cfg,
+            which=lambda nome: None if nome == "deno" else f"/usr/bin/{nome}",
+            rodar=lambda cmd: _cp(0, "2026.11.23"),
+            hoje=date(2026, 12, 1),
         )
-        cfg = Config.model_construct(agent=None, channels=ChannelsConfig(sources=[fonte]))
+        assert {c.nome: c.status for c in cs}["deno"] == Status.falha
 
+    def test_yt_dlp_ausente_com_fonte_youtube_e_falha(self):
+        cfg = _cfg_youtube("https://www.youtube.com/watch?v=abc")
         cs = checar_ferramentas(cfg, which=lambda _: None)
         assert {c.nome: c.status for c in cs}["yt-dlp"] == Status.falha
+
+
+class TestUrlYoutube:
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.youtube.com/watch?v=v8Si0D8OOH4",
+            "https://youtu.be/v8Si0D8OOH4",
+            "https://www.youtube.com/live/v8Si0D8OOH4",
+        ],
+    )
+    def test_url_de_video_avulso_e_aviso(self, url):
+        assert _url_de_video_avulso(url)
+
+    @pytest.mark.parametrize(
+        "url", ["https://www.youtube.com/@canal/live", "https://youtube.com/@canal/live/"]
+    )
+    def test_url_fixa_do_canal_passa(self, url):
+        assert not _url_de_video_avulso(url)
+
+
+_VERSOES = {
+    "ffmpeg": "ffmpeg version 5.1.6-0+deb12u1 Copyright (c) 2000-2024\nmais linhas",
+    "ffprobe": "ffprobe version 5.1.6-0+deb12u1",
+    "yt-dlp": "2026.11.23",
+    "deno": "deno 2.9.8 (stable, release, x86_64-unknown-linux-gnu)",
+}
+
+
+def _cfg_youtube(url):
+    from lupa_recorder.config import ChannelsConfig, Config, SourceConfig
+
+    fonte = SourceConfig(
+        id=1, slug="tv-x", kind="tv", protocol="youtube", url=url, url_resolver="yt_dlp"
+    )
+    return Config.model_construct(agent=None, channels=ChannelsConfig(sources=[fonte]))
 
 
 class TestParsearOffsetChrony:
