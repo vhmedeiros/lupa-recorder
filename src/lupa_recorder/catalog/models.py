@@ -29,6 +29,7 @@ class Segment:
     has_thumbnails: bool = False
     sha256: str | None = None
     hold_until: str | None = None  # ISO 8601 — protege do GC enquanto no futuro
+    fatias: str | None = None  # JSON [[byte_offset, segundos], ...] — ver capture/fatias.py
     id: int | None = None
 
 
@@ -39,8 +40,8 @@ def inserir_segmento(conn: sqlite3.Connection, seg: Segment) -> int:
     cur = conn.execute(
         """
         INSERT INTO segment (source_slug, path, started_at, duration_ms, bytes, state,
-                              archive_profile, has_thumbnails, sha256, hold_until)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              archive_profile, has_thumbnails, sha256, hold_until, fatias)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (source_slug, started_at) DO NOTHING
         """,
         (
@@ -54,6 +55,7 @@ def inserir_segmento(conn: sqlite3.Connection, seg: Segment) -> int:
             int(seg.has_thumbnails),
             seg.sha256,
             seg.hold_until,
+            seg.fatias,
         ),
     )
     if cur.lastrowid and cur.rowcount:
@@ -148,7 +150,26 @@ def _linha_para_segmento(linha: sqlite3.Row) -> Segment:
         has_thumbnails=bool(linha["has_thumbnails"]),
         sha256=linha["sha256"],
         hold_until=linha["hold_until"],
+        fatias=linha["fatias"] if "fatias" in linha.keys() else None,
     )
+
+
+def definir_fatias(conn: sqlite3.Connection, source_slug: str, started_at: str, fatias: str | None) -> None:
+    conn.execute(
+        "UPDATE segment SET fatias = ? WHERE source_slug = ? AND started_at = ?",
+        (fatias, source_slug, started_at),
+    )
+
+
+def listar_sem_fatias(conn: sqlite3.Connection, desde: str, *, limite: int = 20) -> list[Segment]:
+    """Segmentos prontos a partir de `desde` (ISO) ainda sem índice de fatias — o preenchimento
+    em segundo plano (gravações anteriores à 0.2.3), do mais novo para o mais antigo."""
+    linhas = conn.execute(
+        "SELECT * FROM segment WHERE fatias IS NULL AND state = 'ready' AND started_at >= ? "
+        "ORDER BY started_at DESC LIMIT ?",
+        (desde, limite),
+    ).fetchall()
+    return [_linha_para_segmento(linha) for linha in linhas]
 
 
 @dataclass

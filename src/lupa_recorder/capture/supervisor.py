@@ -26,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
+from lupa_recorder.capture.fatias import indexar as indexar_fatias
 from lupa_recorder.capture.policy import BackoffPolicy, FlappingTracker
 from lupa_recorder.capture.segments import (
     garantir_pastas_do_dia,
@@ -325,7 +326,10 @@ class SourceSupervisor:
                 # ffprobe numa thread: são ~100 ms por segmento de 4 min, mas o laço é
                 # compartilhado por todas as fontes e não pode travar esperando subprocesso.
                 duracao_ms = await asyncio.to_thread(self.medir_duracao_ms, promovido)
-                self._catalogar_segmento(promovido, duracao_ms)
+                fatias = await asyncio.to_thread(
+                    self.indexar_fatias, promovido, tem_video=self.source.kind == SourceKind.tv
+                )
+                self._catalogar_segmento(promovido, duracao_ms, fatias)
                 self._agendar_thumbnails(promovido)
             progresso = ultimo_progresso_em(self.data_root, self.source.slug)
             if progresso is not None:
@@ -381,8 +385,13 @@ class SourceSupervisor:
     # `duration_ms` ficava NULL. A Fase 2 precisa da minutagem exata pra cortar clipe e a
     # playlist usa a duração medida no #EXTINF quando existe. Trocável no teste.
     medir_duracao_ms = staticmethod(obter_duracao_ms_via_ffprobe)
+    # Pontos de corte em quadro-chave a cada ~6 s (capture/fatias.py) — a playlist entrega o
+    # segmento em pedaços, e o Estúdio começa a tocar sem baixar os 4 min inteiros.
+    indexar_fatias = staticmethod(indexar_fatias)
 
-    def _catalogar_segmento(self, caminho: Path, duracao_ms: int | None = None) -> None:
+    def _catalogar_segmento(
+        self, caminho: Path, duracao_ms: int | None = None, fatias: str | None = None
+    ) -> None:
         if self.catalog_conn is None:
             return
         iniciado_em = started_at_do_arquivo(caminho)
@@ -396,6 +405,7 @@ class SourceSupervisor:
                     path=str(caminho),
                     started_at=iniciado_em,
                     duration_ms=duracao_ms,
+                    fatias=fatias,
                     bytes=caminho.stat().st_size,
                     archive_profile=self.source.archive_profile,
                 ),

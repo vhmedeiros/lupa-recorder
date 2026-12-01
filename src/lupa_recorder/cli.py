@@ -20,6 +20,7 @@ from pathlib import Path
 from lupa_recorder import __version__
 from lupa_recorder.bench import escrever as escrever_bench
 from lupa_recorder.bench import rodar_bench
+from lupa_recorder.capture.fatias import preencher_pendentes as preencher_fatias_pendentes
 from lupa_recorder.capture.supervisor import SourceSupervisor
 from lupa_recorder.catalog.db import conectar
 from lupa_recorder.catalog.models import (
@@ -379,6 +380,13 @@ async def _supervisionar_todas_as_fontes(cfg: Config) -> int:
     )
     if slugs_tv:
         tarefas.append(executar_loop_thumbs(system_root, slugs_tv, stop_event))
+
+    # Índice de fatias dos segmentos gravados antes da 0.2.3 (playlist em pedaços de ~6 s).
+    tarefas.append(
+        preencher_fatias_pendentes(
+            catalog_conn, {f.slug for f in cfg.channels.sources if f.kind == "tv"}, stop_event
+        )
+    )
 
     # Heartbeat para a Lupa (MVP 20/12) — só com a seção [lupa] no agent.toml.
     if cfg.agent.lupa is not None:

@@ -71,6 +71,11 @@ MIGRACOES: list[str] = [
     # do dia sai da própria `segment` (agora com `duration_ms` medido na promoção) e quem
     # guarda a capa do dia é a Lupa (`CaptureDay`, plano §11.2), não o agente.
     "DROP TABLE IF EXISTS day;",
+    # 4 — fatias de cada segmento (MVP 20/12, achado em produção 01/12/2026): JSON
+    # `[[byte_offset, segundos], ...]` com os pontos de corte em quadro-chave a cada ~6 s. A
+    # playlist entrega o segmento de 4 min em pedaços (#EXT-X-BYTERANGE) — o player baixa ~1,7 MB
+    # para começar a tocar ou depois de um clique, em vez dos 67 MB do arquivo inteiro.
+    "ALTER TABLE segment ADD COLUMN fatias TEXT;",
 ]
 
 
