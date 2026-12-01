@@ -176,3 +176,13 @@ class TestOutbox:
         linha = conn.execute("SELECT kind, payload FROM outbox WHERE id = ?", (id_,)).fetchone()
         assert linha["kind"] == "segment"
         assert '"path"' in linha["payload"]
+
+
+def test_migracao_3_remove_tabela_day(tmp_path):
+    """Achado de campo 01/12/2026: `day` existia no schema 1 mas nunca era escrita."""
+    conn = conectar(tmp_path / "c.sqlite3")
+    tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "day" not in tabelas
+    assert {"segment", "event", "outbox"} <= tabelas
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    conn.close()

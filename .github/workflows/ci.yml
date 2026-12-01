@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Mesma versão do uv que o bootstrap.sh instala nas máquinas de campo.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.10"
+          enable-cache: true
+
+      # --locked: falha se o uv.lock não bater com o pyproject.toml. O Python vem do
+      # .python-version (3.11.18, baixado pelo uv) — o mesmo da release na máquina gravadora.
+      - name: Instalar dependências (uv)
+        run: uv sync --locked
+
+      - name: Ruff (lint)
+        run: uv run ruff check .
+
+      - name: Pytest
+        run: uv run pytest -q
+
+      - name: Scripts de instalação (sintaxe)
+        run: |
+          bash -n packaging/bootstrap.sh
+          bash -n packaging/install-release.sh

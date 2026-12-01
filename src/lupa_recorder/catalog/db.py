@@ -67,6 +67,10 @@ MIGRACOES: list[str] = [
     # menção" são conceito de Fase 2/3 (servidor); localmente só existe esse hold manual,
     # gancho pro "sob relato de falha do operador" que ainda não tem UI nenhuma.
     "ALTER TABLE segment ADD COLUMN hold_until TEXT;",
+    # 3 — remove `day` (achado de campo 01/12/2026): nenhum código escrevia nela. A cobertura
+    # do dia sai da própria `segment` (agora com `duration_ms` medido na promoção) e quem
+    # guarda a capa do dia é a Lupa (`CaptureDay`, plano §11.2), não o agente.
+    "DROP TABLE IF EXISTS day;",
 ]
 
 

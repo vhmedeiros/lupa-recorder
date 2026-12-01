@@ -394,6 +394,7 @@ class TestIntegracaoComCatalogo:
             poll_interval_s=2.0,
         )
 
+        sup.medir_duracao_ms = lambda _caminho: 240_016
         await sup._ciclo(stop)
 
         segmentos = listar_segmentos(conn, source_slug="radio-teste")
@@ -401,6 +402,8 @@ class TestIntegracaoComCatalogo:
         assert segmentos[0].path.endswith("170000.ts")
         assert segmentos[0].state == SegmentState.ready
         assert segmentos[0].bytes == 1000
+        # achado de campo 01/12/2026: duração medida na promoção, não só no recover
+        assert segmentos[0].duration_ms == 240_016
         conn.close()
 
     async def test_restart_e_watchdog_viram_evento_no_catalogo(self, tmp_path):

@@ -17,9 +17,12 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from enum import StrEnum
+from pathlib import Path
 
 from lupa_recorder.config import Config, Protocol
+from lupa_recorder.ferramentas import localizar
 
 OFFSET_RELOGIO_MAX_S = 2.0  # plano §1.8 / §19 gap 2: acima disso, captura não deve começar
 HOST_DNS_TESTE = "one.one.one.one"
@@ -55,31 +58,91 @@ Rodar = Callable[[list[str]], subprocess.CompletedProcess]
 # ── checagens individuais ────────────────────────────────────────────────────
 
 
-def checar_ferramentas(cfg: Config | None = None, *, which=shutil.which) -> list[Checagem]:
+IDADE_MAX_YTDLP_DIAS = 60  # o YouTube quebra extrações com frequência; acima disso, atualizar
+
+
+def _versao(caminho: str, rodar: Rodar) -> str | None:
+    """Primeira linha de `<ferramenta> --version`/`-version`; None se não deu pra ler."""
+    flag = "-version" if Path(caminho).name in ("ffmpeg", "ffprobe") else "--version"
+    try:
+        proc = rodar([caminho, flag])
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    return proc.stdout.strip().splitlines()[0]
+
+
+def _idade_ytdlp_dias(versao: str, hoje: date) -> int | None:
+    """yt-dlp versiona por data: `2026.11.23` (às vezes com sufixo `.123456`)."""
+    try:
+        ano, mes, dia = (int(x) for x in versao.split(".")[:3])
+        return (hoje - date(ano, mes, dia)).days
+    except ValueError:
+        return None
+
+
+def checar_ferramentas(
+    cfg: Config | None = None,
+    *,
+    which: Callable[[str], str | None] = localizar,
+    rodar: Rodar = _rodar,
+    hoje: date | None = None,
+) -> list[Checagem]:
     out = []
     for ferramenta in ("ffmpeg", "ffprobe"):
-        if which(ferramenta):
-            out.append(Checagem(ferramenta, Status.ok, "no PATH"))
+        caminho = which(ferramenta)
+        if caminho:
+            versao = _versao(caminho, rodar) if ferramenta == "ffmpeg" else None
+            out.append(Checagem(ferramenta, Status.ok, versao or caminho))
         else:
             out.append(Checagem(ferramenta, Status.falha, "não encontrado no PATH"))
 
     fontes_youtube = (
         sum(s.protocol == Protocol.youtube for s in cfg.channels.sources) if cfg is not None else 0
     )
-    if which("yt-dlp"):
-        out.append(Checagem("yt-dlp", Status.ok, "no PATH"))
+
+    # com fonte protocol=youtube cadastrada, yt-dlp/deno ausente não é inconveniência: aquela
+    # captura fica em loop de erro pra sempre. Vira falha pra aparecer no `doctor`.
+    caminho = which("yt-dlp")
+    if caminho:
+        versao = _versao(caminho, rodar)
+        idade = _idade_ytdlp_dias(versao, hoje or date.today()) if versao else None
+        if idade is not None and idade > IDADE_MAX_YTDLP_DIAS:
+            out.append(
+                Checagem(
+                    "yt-dlp",
+                    Status.aviso,
+                    f"{versao} tem {idade} dias — o YouTube costuma quebrar versões velhas; "
+                    "atualize o pin no pyproject.toml e publique uma release",
+                )
+            )
+        else:
+            out.append(Checagem("yt-dlp", Status.ok, versao or caminho))
     elif fontes_youtube:
-        # com fonte protocol=youtube cadastrada, yt-dlp ausente não é inconveniência: aquela
-        # captura fica em loop de erro pra sempre. Vira falha pra aparecer no `doctor`.
         out.append(
             Checagem(
                 "yt-dlp",
                 Status.falha,
-                f"ausente e {fontes_youtube} fonte(s) protocol=youtube cadastrada(s) — rode o bootstrap.sh",
+                f"ausente e {fontes_youtube} fonte(s) protocol=youtube cadastrada(s) — reinstale a release",
             )
         )
     else:
         out.append(Checagem("yt-dlp", Status.aviso, "ausente — só bloqueia fontes protocol=youtube"))
+
+    caminho = which("deno")
+    if caminho:
+        out.append(Checagem("deno", Status.ok, _versao(caminho, rodar) or caminho))
+    elif fontes_youtube:
+        out.append(
+            Checagem(
+                "deno",
+                Status.falha,
+                "ausente — o YouTube exige runtime de JS pro yt-dlp; reinstale a release",
+            )
+        )
+    else:
+        out.append(Checagem("deno", Status.aviso, "ausente — só bloqueia fontes protocol=youtube"))
     return out
 
 
@@ -127,7 +190,23 @@ def checar_config(cfg: Config | None, erro_carga: str | None) -> list[Checagem]:
         out.extend(Checagem("volumes", Status.falha, p) for p in problemas)
     else:
         out.append(Checagem("volumes", Status.ok, "data_root e system_root existem e têm espaço"))
+    for fonte in cfg.channels.sources:
+        if fonte.protocol == Protocol.youtube and _url_de_video_avulso(fonte.url or ""):
+            out.append(
+                Checagem(
+                    f"url {fonte.slug}",
+                    Status.aviso,
+                    "aponta pra um vídeo (watch?v=/youtu.be) — o ID muda quando a live reinicia "
+                    "e a fonte morre; use https://www.youtube.com/@canal/live",
+                )
+            )
     return out
+
+
+def _url_de_video_avulso(url: str) -> bool:
+    """Achado de campo 01/12/2026: `watch?v=<id>` da TV Assembleia morreu em 01/09 quando a
+    transmissão reiniciou com outro ID; a fonte ficou 3 meses em loop de erro."""
+    return any(t in url for t in ("watch?v=", "youtu.be/", "youtube.com/live/"))
 
 
 def checar_escrita(cfg: Config | None) -> list[Checagem]:

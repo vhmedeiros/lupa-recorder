@@ -1,32 +1,41 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
 name = "lupa-recorder"
-version = "0.1.0"
+version = "0.2.0"
 description = "Gravador autônomo de TV/rádio da plataforma Lupa — captura, catálogo e retenção, sem dependência da Lupa (Django) em runtime."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = "==3.11.*"
 license = { text = "Proprietary" }
+# Versões exatas (regra do projeto, 01/12/2026): o uv.lock fixa as transitivas, e trocar uma
+# versão é um ato deliberado — `uv add pacote==X.Y`, rodar a suíte, commitar o lock.
 dependencies = [
-    "pydantic-settings>=2.6",
-    "pyyaml>=6",
-    "pillow>=10",
+    "pydantic-settings==2.16.3",
+    "pyyaml==6.0.4",
+    "pillow==13.0.0",
+    # yt-dlp + deno pelo lock, não por download de `latest` (achado de campo 01/12/2026: o
+    # binário ficou parado em 2026.08.19 e o YouTube passou a exigir runtime de JS).
+    # `[default]` traz o yt-dlp-ejs (os scripts de desafio do YouTube que rodam no deno).
+    # yt-dlp envelhece rápido — o `doctor` avisa; atualizar = bump aqui + teste na máquina.
+    "yt-dlp[default]==2026.11.23",
+    "deno==2.9.8",
 ]
 
 [project.scripts]
 lupa-recorder = "lupa_recorder.cli:main"
 
-[project.optional-dependencies]
+[dependency-groups]
 dev = [
-    "pytest>=8",
-    "pytest-asyncio>=0.24",
-    "ruff>=0.6",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "ruff==0.17.6",
 ]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/lupa_recorder"]
