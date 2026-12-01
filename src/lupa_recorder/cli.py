@@ -48,6 +48,7 @@ from lupa_recorder.http.app import (
 )
 from lupa_recorder.probe import ProbeError, ResultadoProbe, probe, resultado_para_json
 from lupa_recorder.retention.gc import executar_loop as executar_loop_gc
+from lupa_recorder.sync.heartbeat import executar_loop as executar_loop_heartbeat
 from lupa_recorder.thumbs.manager import executar_loop as executar_loop_thumbs
 
 NOME_ARQUIVO_CATALOGO = "catalog.sqlite3"
@@ -378,6 +379,17 @@ async def _supervisionar_todas_as_fontes(cfg: Config) -> int:
     )
     if slugs_tv:
         tarefas.append(executar_loop_thumbs(system_root, slugs_tv, stop_event))
+
+    # Heartbeat para a Lupa (MVP 20/12) — só com a seção [lupa] no agent.toml.
+    if cfg.agent.lupa is not None:
+        tarefas.append(
+            executar_loop_heartbeat(
+                cfg,
+                catalog_conn,
+                lambda: {sup.source.slug: str(sup.estado) for sup in supervisores},
+                stop_event,
+            )
+        )
 
     # HTTP local (sub-etapa 1.7) — servidores síncronos em threads próprias, isolados do
     # event loop da captura: um request travado não estagna a vigilância ("a captura

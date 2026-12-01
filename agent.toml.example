@@ -29,3 +29,11 @@ hmac_secret = "troque-isto-por-um-segredo-real-de-pelo-menos-16-caracteres"
 port = 8383
 # bind_tailnet = true       # desligar só em teste local, onde não há tailnet
 # tailnet_ip = "100.x.y.z"  # fixa o IP da tailnet, pulando a autodetecção
+
+[lupa]
+# Conversa com a Lupa (heartbeat a cada 60 s → alerta de gravador offline / fonte parada no
+# vigia). Sem esta seção o gravador grava normalmente, só não aparece na Lupa.
+# A chave sai de `python manage.py criar_gravador <slug>` na VM1 — é mostrada UMA vez.
+# url = "https://lupanews.app.br"
+# recorder_key = "lrk_..."
+# intervalo_heartbeat_s = 60
