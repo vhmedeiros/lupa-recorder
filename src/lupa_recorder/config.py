@@ -103,6 +103,24 @@ class HttpConfig(BaseModel):
     )
 
 
+class LupaConfig(BaseModel):
+    """Conversa com a Lupa (MVP 20/12): heartbeat e, depois, os trabalhos de corte de clipe.
+    Opcional — sem esta seção o gravador grava normalmente, só não aparece na Lupa."""
+
+    url: str = Field(description="Base da Lupa, ex.: https://lupanews.app.br")
+    recorder_key: str = Field(
+        min_length=16, description="Saída de `manage.py criar_gravador <slug>` na Lupa (lrk_...)."
+    )
+    intervalo_heartbeat_s: int = Field(default=60, ge=15, le=600)
+
+    @field_validator("url")
+    @classmethod
+    def sem_barra_final(cls, v: str) -> str:
+        if not v.startswith(("https://", "http://")):
+            raise ValueError("url da Lupa precisa começar com https:// (ou http:// em teste)")
+        return v.rstrip("/")
+
+
 class AgentConfig(BaseSettings):
     """Carrega de um agent.toml. Também aceita override por variável de ambiente
     (prefixo LUPA_RECORDER_, ex.: LUPA_RECORDER_AGENT__NAME=foo) — útil em teste/systemd,
@@ -120,6 +138,7 @@ class AgentConfig(BaseSettings):
     retention: RetentionWatermarks = Field(default_factory=RetentionWatermarks)
     security: SecurityConfig
     http: HttpConfig = Field(default_factory=HttpConfig)
+    lupa: LupaConfig | None = None
 
     @classmethod
     def settings_customise_sources(
