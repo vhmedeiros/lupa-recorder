@@ -120,3 +120,23 @@ se cada sub-etapa desta fase está pronta.
 
 - [ ] `ffprobe`/acesso ao encoder próprio — bitrate real, renditions disponíveis, protocolo exato (m3u8 ou RTSP).
 - [ ] Fator de tempo real do Silero VAD nessa CPU (não medido — precisa de uma fonte transcritível, Fase 3).
+
+## Placa de captura HDMI→USB — MacroSilicon MS2109 (01/12/2026, servidor de casa)
+
+Aparelho ligado na placa: TV box Android com app de IPTV (canal Band).
+
+| Medida | Valor |
+|---|---|
+| USB | `534d:2109`, **USB 2.0 (480 Mbit/s)** apesar do anúncio "3.0" — barramento 01 do xHCI |
+| Formatos | MJPEG até 1920×1080 a 60 fps (1280×720 a 60/50/30 fps); áudio ALSA `hw:CARD=MS2109,DEV=0`, 48 kHz estéreo |
+| HDCP | **não bloqueou** (TV box IPTV) |
+| Áudio | normal (sem o chiado/aceleração conhecido desse chip no Linux) |
+| Encode x264 veryfast, 720p30, 2 Mbit/s | teste de 60 s com entrada 1080p: ~0,94–1,2 núcleo; **em serviço com entrada 720p: ~1,45 núcleo médio, picos de 1,7** (i9-11900F, `nice 5`) |
+| Volume | ~2,25 Mbit/s → ~67 MB por segmento de 4 min, **~24 GB/dia** |
+| Ao vivo (`tee` → HLS 2 s) | funcionou de primeira nas 3 fontes (HLS, HTTP e placa); custo de CPU desprezível |
+
+Achados:
+- Sem `format=yuv420p` o x264 gera **H.264 High 4:2:2** (a placa entrega `yuvj422p`) — navegador não toca. Corrigido no perfil.
+- A TV box desenha por cima da imagem (relógio, medidor de rede "534KB/S", aviso "Media Center parou") e isso vai pro acervo e pro clipe. Desligar no aparelho; detectar tela congelada/preta é ideia pós-MVP (`freezedetect`/`blackdetect`).
+- A placa só abre para **um processo por vez** — por isso o ao vivo sai do mesmo ffmpeg.
+- Para 10 placas numa máquina: ~15 núcleos de x264 + banda USB 2.0 compartilhada → exige encoder por hardware e placas MS2130 (USB 3.0) ou controladora PCIe dedicada (GRV-09).

@@ -10,8 +10,10 @@ filesystem real em todo teste unitário.
 from __future__ import annotations
 
 import shutil
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -43,6 +45,11 @@ class PathsConfig(BaseModel):
     data_root: Path
     # SSD — catálogo SQLite e scratch. Latência importa, volume escrito é pequeno.
     system_root: Path
+    # tmpfs — o HLS curto do "ao vivo" de cada fonte (segmentos de 2 s, janela de ~12 s).
+    # Em memória de propósito: são gravações contínuas que nunca precisam sobreviver a um
+    # reboot, e no SSD virariam ~24 GB/dia de escrita por canal só de lixo transitório.
+    # O systemd cria /run/lupa-recorder (RuntimeDirectory=). None desliga o ao vivo.
+    live_root: Path | None = Path("/run/lupa-recorder/live")
 
     @field_validator("data_root", "system_root")
     @classmethod
@@ -162,6 +169,10 @@ class Protocol(StrEnum):
     rtsp = "rtsp"
     youtube = "youtube"
     dvb = "dvb"
+    # placa de captura HDMI→USB (UVC) — /dev/videoN + placa de som ALSA da própria placa.
+    # Achado de campo 01/12/2026: a placa entrega vídeo cru (MJPEG), então aqui NÃO existe
+    # `-c copy` — é a exceção de encode prevista no plano (princípio #6).
+    v4l2 = "v4l2"
 
 
 class UrlResolver(StrEnum):
@@ -176,9 +187,28 @@ class Tier(StrEnum):
     background = "background"
 
 
-# Perfis de transcode (qsv-*, vaapi-*, oneseg-*) dependem do caminho DVB — adiado, GRV-01.
-# "copy" é o único suportado nesta fase (M4 do plano: -c copy é a regra, exceção é DVB).
-PERFIS_SUPORTADOS_NESTA_FASE = frozenset({"copy"})
+@dataclass(frozen=True)
+class PerfilEncode:
+    """Perfil de acervo com encode (só para `protocol=v4l2`). Números do teste de campo de
+    01/12/2026 na placa MS2109: x264 veryfast 720p30 a 2 Mbit/s ≈ 0,94 núcleo do i9-11900F
+    com entrada 1080p MJPEG, ~23 GB/dia."""
+
+    largura: int
+    altura: int
+    bitrate: str
+    maxrate: str
+    bufsize: str
+
+
+# Fontes de rede: `-c copy` é a regra (M4 do plano). Fontes `v4l2`: obrigatoriamente um perfil
+# de encode — não existe cópia de vídeo cru. `qsv-*`/`vaapi-*` entram quando houver máquina com
+# encoder por hardware (GRV-08/GRV-09); DVB segue adiado (GRV-01).
+PERFIS_COPIA = frozenset({"copy"})
+PERFIS_ENCODE: dict[str, PerfilEncode] = {
+    "x264-720p": PerfilEncode(1280, 720, "2000k", "2500k", "4000k"),
+    "x264-480p": PerfilEncode(854, 480, "1200k", "1500k", "2400k"),
+}
+PERFIS_SUPORTADOS_NESTA_FASE = PERFIS_COPIA | frozenset(PERFIS_ENCODE)
 
 # Retenção alvo por tier, em dias — §6.4 do plano, mesmos números que o GC (sub-etapa 1.5) usa.
 RETENCAO_DIAS_POR_TIER = {
@@ -223,6 +253,26 @@ class SourceConfig(BaseModel):
     transcribable: bool = False
     segment_seconds: int = Field(default=240, gt=0)
     thumbnails: bool = False
+    # Saída "ao vivo" (HLS curto em live_root) gerada pelo MESMO ffmpeg da gravação, via
+    # muxer `tee` — a placa de captura só abre para um processo por vez (achado 01/12/2026),
+    # então o ao vivo não pode ser um segundo ffmpeg. Falha no ao vivo não derruba a gravação.
+    live: bool = True
+
+    # ── só protocol=v4l2 (placa de captura) ──
+    video_device: str | None = Field(
+        default=None,
+        description=(
+            "Ex.: /dev/v4l/by-path/pci-0000:00:14.0-usb-0:4:1.0-video-index0 — use by-path "
+            "(porta USB física): placas iguais repetem o nome em by-id."
+        ),
+    )
+    audio_device: str | None = Field(
+        default=None, description="Placa ALSA da própria captura, ex.: hw:CARD=MS2109,DEV=0"
+    )
+    input_format: Literal["mjpeg", "yuyv422"] = "mjpeg"
+    # pedir 720p direto à placa evita decodificar 1080p MJPEG só para reduzir depois.
+    video_size: str = Field(default="1280x720", pattern=r"^\d{3,4}x\d{3,4}$")
+    framerate: int = Field(default=30, gt=0, le=60)
 
     @field_validator("slug")
     @classmethod
@@ -252,14 +302,23 @@ class SourceConfig(BaseModel):
                 f"fonte {self.slug!r}: protocol=dvb ainda não é suportado nesta fase "
                 "(GRV-01 — placa DVB adiada por custo). Cadastre fontes de rede por enquanto."
             )
-        if self.protocol != Protocol.dvb and not self.url:
-            raise ValueError(f"fonte {self.slug!r}: url é obrigatória pra protocol={self.protocol}")
-        if self.archive_profile not in PERFIS_SUPORTADOS_NESTA_FASE:
-            raise ValueError(
-                f"fonte {self.slug!r}: archive_profile={self.archive_profile!r} não suportado "
-                f"nesta fase — só {sorted(PERFIS_SUPORTADOS_NESTA_FASE)} (perfis de transcode "
-                "dependem do caminho DVB, GRV-01)."
-            )
+        if self.protocol == Protocol.v4l2:
+            self._validar_v4l2()
+        else:
+            if self.protocol != Protocol.dvb and not self.url:
+                raise ValueError(
+                    f"fonte {self.slug!r}: url é obrigatória pra protocol={self.protocol}"
+                )
+            if self.video_device or self.audio_device:
+                raise ValueError(
+                    f"fonte {self.slug!r}: video_device/audio_device só valem pra protocol=v4l2."
+                )
+            if self.archive_profile not in PERFIS_COPIA:
+                raise ValueError(
+                    f"fonte {self.slug!r}: archive_profile={self.archive_profile!r} não vale pra "
+                    f"fonte de rede — só {sorted(PERFIS_COPIA)} (-c copy é a regra, plano M4; "
+                    "perfis de encode são só pra protocol=v4l2)."
+                )
         if self.protocol == Protocol.youtube and self.url_resolver != UrlResolver.yt_dlp:
             raise ValueError(
                 f"fonte {self.slug!r}: protocol=youtube precisa de url_resolver=yt_dlp "
@@ -276,6 +335,28 @@ class SourceConfig(BaseModel):
                 f"fonte {self.slug!r}: url_refresh_url só faz sentido com url_resolver=http_refresh."
             )
         return self
+
+    def _validar_v4l2(self) -> None:
+        if self.kind != SourceKind.tv:
+            raise ValueError(f"fonte {self.slug!r}: protocol=v4l2 é placa de vídeo — use kind=tv.")
+        if not self.video_device:
+            raise ValueError(
+                f"fonte {self.slug!r}: protocol=v4l2 precisa de video_device "
+                "(de preferência /dev/v4l/by-path/...)."
+            )
+        if self.url:
+            raise ValueError(f"fonte {self.slug!r}: protocol=v4l2 não usa url (usa video_device).")
+        if self.url_resolver != UrlResolver.static:
+            raise ValueError(f"fonte {self.slug!r}: protocol=v4l2 só aceita url_resolver=static.")
+        if self.archive_profile not in PERFIS_ENCODE:
+            raise ValueError(
+                f"fonte {self.slug!r}: protocol=v4l2 precisa de um perfil de encode em "
+                f"archive_profile — {sorted(PERFIS_ENCODE)} (vídeo cru da placa não tem -c copy)."
+            )
+
+    @property
+    def perfil_encode(self) -> PerfilEncode | None:
+        return PERFIS_ENCODE.get(self.archive_profile)
 
 
 class ChannelsConfig(BaseModel):

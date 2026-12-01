@@ -35,7 +35,7 @@ from lupa_recorder.capture.segments import (
     ultimo_progresso_em,
 )
 from lupa_recorder.capture.strategies import criar_estrategia
-from lupa_recorder.capture.strategies.base import SourceStrategy
+from lupa_recorder.capture.strategies.base import SourceStrategy, StrategyError
 from lupa_recorder.catalog.models import (
     Event,
     Segment,
@@ -46,7 +46,7 @@ from lupa_recorder.catalog.models import (
 from lupa_recorder.catalog.recover import obter_duracao_ms_via_ffprobe
 from lupa_recorder.config import SourceConfig, SourceKind, UrlResolver
 from lupa_recorder.resolve import criar_resolver
-from lupa_recorder.resolve.base import ResolvedInput, Resolver
+from lupa_recorder.resolve.base import ResolvedInput, ResolveError, Resolver
 from lupa_recorder.thumbs.extract import extrair_miniaturas_do_segmento
 from lupa_recorder.thumbs.manager import pasta_thumbs_do_dia
 
@@ -126,6 +126,7 @@ class SourceSupervisor:
         flapping: FlappingTracker | None = None,
         catalog_conn: sqlite3.Connection | None = None,
         system_root: Path | None = None,
+        live_root: Path | None = None,
         extrator_thumbnails=extrair_miniaturas_do_segmento,
         sleep=asyncio.sleep,
         agora=time.time,
@@ -146,6 +147,9 @@ class SourceSupervisor:
         # sem system_root, miniaturas simplesmente não são geradas (não é erro) — só
         # `kind=tv` gera de qualquer jeito (rádio não tem frame, plano §11.4).
         self.system_root = system_root
+        # sem live_root (ou com `live: false` na fonte), o comando é o de sempre — só o
+        # arquivo de 4 min, sem `tee`.
+        self.live_root = live_root
         self._extrator_thumbnails = extrator_thumbnails
         self._sleep = sleep
         self._agora = agora
@@ -175,6 +179,15 @@ class SourceSupervisor:
         while not stop_event.is_set():
             try:
                 resultado = await self._ciclo(stop_event)
+            except (ResolveError, StrategyError) as exc:
+                # falha ESPERADA de fonte (live do YouTube que ainda não começou, URL que não
+                # resolve, placa desconectada): uma linha de log, sem traceback — achado de
+                # campo 01/12/2026, a TV Assembleia fora de sessão enchia o journal com um
+                # traceback inteiro a cada tentativa. Segue o mesmo backoff de qualquer queda.
+                self._evento("fonte_indisponivel", str(exc).strip().splitlines()[-1][:500])
+                resultado = ResultadoCiclo(
+                    motivo=MotivoParada.processo_morreu, tentativas_desde_ultimo_sucesso=self.tentativas
+                )
             except Exception as exc:
                 # qualquer coisa inesperada (ffmpeg ausente, bug de resolver, o que for)
                 # não pode derrubar o processo inteiro — as outras fontes continuam
@@ -216,6 +229,7 @@ class SourceSupervisor:
         resolved = await self.resolver.resolve(self.source)
 
         garantir_pastas_do_dia(self.data_root, self.source.slug)
+        self._preparar_ao_vivo()
         comando = self._montar_comando(resolved)
         processo = await self.launcher.iniciar(comando)
         self.estado = EstadoSupervisor.rodando
@@ -228,29 +242,65 @@ class SourceSupervisor:
 
         return ResultadoCiclo(motivo=motivo, tentativas_desde_ultimo_sucesso=self.tentativas)
 
+    @property
+    def pasta_ao_vivo(self) -> Path | None:
+        if self.live_root is None or not self.source.live:
+            return None
+        return self.live_root / self.source.slug
+
+    def _preparar_ao_vivo(self) -> None:
+        """Pasta limpa a cada (re)start: segmentos de um ffmpeg anterior teriam numeração e
+        timestamps de outra sessão e confundiriam o player."""
+        pasta = self.pasta_ao_vivo
+        if pasta is None:
+            return
+        try:
+            pasta.mkdir(parents=True, exist_ok=True)
+            for antigo in pasta.iterdir():
+                if antigo.is_file():
+                    antigo.unlink(missing_ok=True)
+        except OSError:
+            # sem pasta de ao vivo a gravação segue — o `onfail=ignore` do tee já cobre a
+            # saída que não consegue abrir; só registra.
+            logger.warning("fonte %s: não consegui preparar %s", self.source.slug, pasta)
+
     def _montar_comando(self, resolved: ResolvedInput) -> list[str]:
-        return (
+        entrada = (
             ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin"]
             + self.strategy.build_input(resolved)
             + self.strategy.map_args()
-            + [
-                "-c",
-                "copy",
-                "-f",
-                "segment",
-                "-segment_time",
-                str(self.source.segment_seconds),
-                "-segment_atclocktime",
-                "1",
-                "-segment_format",
-                "mpegts",
-                "-reset_timestamps",
-                "1",
-                "-strftime",
-                "1",
-                padrao_saida_ffmpeg(self.data_root, self.source.slug),
-            ]
+            + self.strategy.codec_args()
         )
+        acervo = padrao_saida_ffmpeg(self.data_root, self.source.slug)
+        opcoes_segmento = [
+            ("segment_time", str(self.source.segment_seconds)),
+            ("segment_atclocktime", "1"),
+            ("segment_format", "mpegts"),
+            ("reset_timestamps", "1"),
+            ("strftime", "1"),
+        ]
+        pasta = self.pasta_ao_vivo
+        if pasta is None:
+            saida = ["-f", "segment"]
+            for chave, valor in opcoes_segmento:
+                saida += [f"-{chave}", valor]
+            return entrada + saida + [str(acervo)]
+
+        # Duas saídas do mesmo encode (o `tee` só reempacota — custo de CPU ~zero):
+        # 1) o acervo de 4 min (o de sempre; se falhar, o ffmpeg cai e o supervisor reinicia);
+        # 2) o ao vivo, HLS de 2 s com janela curta em tmpfs, `onfail=ignore` — falha aqui
+        #    nunca derruba a gravação.
+        slave_acervo = "[f=segment:" + ":".join(f"{k}={v}" for k, v in opcoes_segmento) + "]"
+        slave_ao_vivo = (
+            "[f=hls:hls_time=2:hls_list_size=6:"
+            "hls_flags=delete_segments+omit_endlist+program_date_time+temp_file:"
+            f"hls_segment_filename={pasta}/%d.ts:onfail=ignore]"
+        )
+        return entrada + [
+            "-f",
+            "tee",
+            f"{slave_acervo}{acervo}|{slave_ao_vivo}{pasta}/index.m3u8",
+        ]
 
     async def _monitorar(
         self, processo: ProcessoAsync, inicio: float, stop_event: asyncio.Event

@@ -6,8 +6,9 @@ import http.client
 import json
 import threading
 from datetime import date
+from urllib.parse import urljoin
 
-from lupa_recorder.http.app import encerrar_servidores, iniciar_servidores
+from lupa_recorder.http.app import ESCOPO_AO_VIVO, encerrar_servidores, iniciar_servidores
 from lupa_recorder.http.auth import assinar_url, query_escopo_assinada
 
 SEGREDO = "segredo-de-teste-com-mais-de-16-chars"
@@ -140,7 +141,9 @@ def test_play_dia_corrente_e_event(servidor):
     assert "#EXT-X-PLAYLIST-TYPE:EVENT" in texto
     assert "#EXT-X-ENDLIST" not in texto
     assert texto.count("#EXTINF:") == 3
-    assert "/v1/seg/radio-x/" in texto and "e=" in texto  # segmentos vêm assinados
+    # segmentos vêm assinados e RELATIVOS (funcionam atrás do repasse /rec/<gravador>/)
+    assert "../../seg/radio-x/" in texto and "e=" in texto
+    assert "\n/v1/" not in texto
 
 
 def test_play_dia_passado_e_vod_com_endlist(servidor):
@@ -161,10 +164,11 @@ def test_play_fonte_desconhecida_da_404(servidor):
 
 
 def _primeiro_segmento_url(servidor) -> str:
-    _, _, corpo = _req(servidor, "GET", _play("radio-x", HOJE))
+    url_playlist = _play("radio-x", HOJE)
+    _, _, corpo = _req(servidor, "GET", url_playlist)
     for linha in corpo.decode().splitlines():
-        if linha.startswith("/v1/seg/"):
-            return linha
+        if linha and not linha.startswith("#"):
+            return urljoin(url_playlist, linha)  # como o player resolve
     raise AssertionError("playlist sem segmento")
 
 
@@ -215,12 +219,13 @@ def test_vtt_do_dia_assina_as_urls_das_imagens(servidor):
     assert texto.startswith("WEBVTT")
     # cada URL de imagem no VTT sai assinada (?e=&s= antes do #fragment), senão o player
     # toma 401 em toda imagem da filmstrip
-    linha_img = next(ln for ln in texto.splitlines() if ln.startswith("/v1/thumb"))
+    linha_img = next(ln for ln in texto.splitlines() if "sprites/" in ln)
+    assert not linha_img.startswith("/")  # relativa — funciona atrás do repasse da Lupa
     assert "?e=" in linha_img and "&s=" in linha_img
     assert linha_img.index("?e=") < linha_img.index("#")  # query antes do fragment
 
-    # e a URL assinada realmente serve o sprite
-    url_sprite = linha_img.split("#")[0]
+    # e a URL assinada, resolvida como o player resolve, realmente serve o sprite
+    url_sprite = urljoin(_thumbs("tv-y", f"{HOJE}.vtt"), linha_img.split("#")[0])
     status_img, headers_img, _ = _req(servidor, "GET", url_sprite)
     assert status_img == 200
     assert headers_img["content-type"] == "image/jpeg"
@@ -292,3 +297,58 @@ def test_encerrar_servidores_retorna_sem_travar(contexto):
     servidores = iniciar_servidores(contexto)
     assert threading.active_count() > antes  # subiu a thread do serve_forever
     encerrar_servidores(servidores)
+
+
+# ── resumo do dia (barra do Estúdio) ─────────────────────────────────────────
+
+
+def test_dia_resume_cobertura(servidor):
+    url = f"/v1/day/radio-x/{HOJE}.json?{_q('radio-x', HOJE)}"
+    status, headers, corpo = _req(servidor, "GET", url)
+
+    assert status == 200
+    dados = json.loads(corpo)
+    assert dados["segmentos"] == 3
+    assert len(dados["runs"]) == 1  # 00:00, 00:04, 00:08 — contínuos
+    assert dados["gaps"] == []
+    assert dados["kind"] == "radio"
+
+
+def test_dia_exige_token_do_proprio_dia(servidor):
+    url = f"/v1/day/radio-x/{HOJE}.json?{_q('radio-x', '2020-01-01')}"
+    status, _, _ = _req(servidor, "GET", url)
+    assert status == 401
+
+
+# ── ao vivo ──────────────────────────────────────────────────────────────────
+
+
+def _q_ao_vivo(slug: str) -> str:
+    return query_escopo_assinada(SEGREDO, slug, ESCOPO_AO_VIVO, ttl_s=3600)
+
+
+def test_ao_vivo_playlist_ecoa_token_nos_segmentos(servidor):
+    url = f"/v1/live/radio-x/index.m3u8?{_q_ao_vivo('radio-x')}"
+    status, headers, corpo = _req(servidor, "GET", url)
+
+    assert status == 200
+    assert headers["content-type"] == "application/vnd.apple.mpegurl"
+    assert headers["cache-control"] == "no-store"
+    linhas = [ln for ln in corpo.decode().splitlines() if ln and not ln.startswith("#")]
+    assert linhas and all(ln.startswith(("7.ts?e=", "8.ts?e=")) for ln in linhas)
+
+    status_seg, headers_seg, corpo_seg = _req(servidor, "GET", urljoin(url, linhas[0]))
+    assert status_seg == 200
+    assert headers_seg["content-type"] == "video/mp2t"
+    assert corpo_seg == b"LIVE-TS"
+
+
+def test_ao_vivo_nao_aceita_token_de_dia(servidor):
+    """Token de um dia de acervo não abre o ao vivo (escopos distintos)."""
+    status, _, _ = _req(servidor, "GET", f"/v1/live/radio-x/index.m3u8?{_q('radio-x', HOJE)}")
+    assert status == 401
+
+
+def test_ao_vivo_sem_ffmpeg_rodando_da_404(servidor):
+    status, _, _ = _req(servidor, "GET", f"/v1/live/tv-y/index.m3u8?{_q_ao_vivo('tv-y')}")
+    assert status == 404

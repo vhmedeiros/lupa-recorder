@@ -9,6 +9,9 @@ name = "recorder-maringa-01"
 data_root = "/mnt/acervo/lupa-recorder"
 # SSD do sistema — catálogo SQLite e scratch. Latência importa aqui, volume escrito é pequeno.
 system_root = "/var/lib/lupa-recorder"
+# tmpfs — HLS curto do "ao vivo" de cada fonte (link pro VLC: `sign-url.py live <fonte>`).
+# Criado pelo systemd (RuntimeDirectory). Comente para desligar o ao vivo.
+live_root = "/run/lupa-recorder/live"
 
 [retention]
 watermark_high_system = 0.85

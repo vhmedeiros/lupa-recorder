@@ -141,7 +141,7 @@ class TestSourceConfig:
             SourceConfig(**{**FONTE_HTTP_VALIDA, "url": None})
 
     def test_archive_profile_nao_copy_rejeitado(self):
-        with pytest.raises(ValidationError, match="não suportado"):
+        with pytest.raises(ValidationError, match="não vale pra fonte de rede"):
             SourceConfig(**{**FONTE_HTTP_VALIDA, "archive_profile": "qsv-576p"})
 
     def test_youtube_exige_resolver_yt_dlp(self):

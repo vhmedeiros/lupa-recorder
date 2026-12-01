@@ -35,7 +35,7 @@ PAGINA_PLAYER = """<!doctype html>
   var src = q.get('src');
   if (!src) {
     var fonte = q.get('fonte'), dia = q.get('dia'), e = q.get('e'), s = q.get('s');
-    if (fonte && dia && e && s) src = '/v1/play/' + fonte + '/' + dia + '.m3u8?e=' + e + '&s=' + s;
+    if (fonte && dia && e && s) src = 'play/' + fonte + '/' + dia + '.m3u8?e=' + e + '&s=' + s;
   }
   if (!src) { log('sem playlist — use ?fonte=SLUG&dia=AAAA-MM-DD&e=...&s=...'); return; }
   log('playlist: ' + src);
