@@ -59,3 +59,27 @@ sources:
     tier: background
     segment_seconds: 240
     thumbnails: true
+
+  # Placa de captura HDMI→USB (protocol=v4l2) — aparelho IPTV ou conversor ligado na entrada
+  # HDMI, com o canal escolhido NO APARELHO (o gravador não troca de canal). Achados de campo
+  # 01/12/2026 com a placa MacroSilicon MS2109:
+  # - cadastre o device por PORTA USB (/dev/v4l/by-path/...): placas iguais repetem o nome em by-id;
+  # - o áudio é a placa ALSA da própria captura (`arecord -l` → hw:CARD=MS2109,DEV=0);
+  # - vídeo cru não tem `-c copy`: archive_profile precisa ser um perfil de encode (x264-720p ≈
+  #   0,94 núcleo do i9-11900F e ~23 GB/dia; x264-480p é mais leve).
+  # - desligue no aparelho tudo que desenha por cima da imagem (relógio, medidor de rede,
+  #   avisos) — vai parar no clipe do cliente.
+  # - id: 5
+  #   slug: tv-band-placa1
+  #   kind: tv
+  #   protocol: v4l2
+  #   video_device: /dev/v4l/by-path/pci-0000:00:14.0-usb-0:4:1.0-video-index0
+  #   audio_device: "hw:CARD=MS2109,DEV=0"
+  #   input_format: mjpeg      # mjpeg | yuyv422
+  #   video_size: 1280x720     # pedir 720p direto à placa poupa CPU
+  #   framerate: 30
+  #   archive_profile: x264-720p
+  #   tier: critical
+  #   segment_seconds: 240
+  #   thumbnails: true
+

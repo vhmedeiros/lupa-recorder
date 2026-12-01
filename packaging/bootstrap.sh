@@ -34,7 +34,8 @@ echo "== Pacotes =="
 # ffmpeg vem do apt: o Debian 12 mantém a 5.1.x fixa durante a vida da release (só correção
 # de segurança). O `doctor` mostra a versão em uso.
 apt-get update
-apt-get install -y ffmpeg curl chrony
+# v4l-utils/alsa-utils: diagnóstico da placa de captura HDMI (v4l2-ctl, arecord).
+apt-get install -y ffmpeg curl chrony v4l-utils alsa-utils
 
 echo "== uv $UV_VERSION (instala Python, yt-dlp e deno com versão fixa, via uv.lock) =="
 if [ "$(/usr/local/bin/uv --version 2>/dev/null | awk '{print $2}')" != "$UV_VERSION" ]; then
@@ -75,6 +76,8 @@ if ! id "$LUPA_USER" >/dev/null 2>&1; then
 else
   echo "Usuário $LUPA_USER já existe, pulando."
 fi
+# placa de captura HDMI (protocol=v4l2): /dev/video* (grupo video) e o áudio ALSA (grupo audio).
+usermod -aG video,audio "$LUPA_USER"
 
 echo "== Partição de acervo =="
 if mountpoint -q "$ACERVO_MOUNT"; then

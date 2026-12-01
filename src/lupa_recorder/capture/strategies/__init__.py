@@ -4,6 +4,7 @@ from lupa_recorder.capture.strategies.base import SourceStrategy, StrategyError
 from lupa_recorder.capture.strategies.hls import HlsStrategy
 from lupa_recorder.capture.strategies.http_progressive import HttpProgressiveStrategy
 from lupa_recorder.capture.strategies.rtsp import RtspStrategy
+from lupa_recorder.capture.strategies.v4l2 import V4l2Strategy
 from lupa_recorder.capture.strategies.youtube import YoutubeStrategy
 from lupa_recorder.config import Protocol, SourceConfig
 
@@ -12,6 +13,7 @@ _ESTRATEGIA_POR_PROTOCOLO: dict[Protocol, type[SourceStrategy]] = {
     Protocol.http: HttpProgressiveStrategy,
     Protocol.rtsp: RtspStrategy,
     Protocol.youtube: YoutubeStrategy,
+    Protocol.v4l2: V4l2Strategy,
 }
 
 
@@ -29,6 +31,7 @@ __all__ = [
     "RtspStrategy",
     "SourceStrategy",
     "StrategyError",
+    "V4l2Strategy",
     "YoutubeStrategy",
     "criar_estrategia",
 ]

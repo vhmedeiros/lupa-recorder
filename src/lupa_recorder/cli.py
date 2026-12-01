@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import signal
 import sys
 import tempfile
@@ -41,6 +42,7 @@ from lupa_recorder.http.app import (
     ContextoServidor,
     encerrar_servidores,
     iniciar_servidores,
+    url_ao_vivo_assinada,
     url_player_assinada,
     url_playlist_assinada,
 )
@@ -49,6 +51,8 @@ from lupa_recorder.retention.gc import executar_loop as executar_loop_gc
 from lupa_recorder.thumbs.manager import executar_loop as executar_loop_thumbs
 
 NOME_ARQUIVO_CATALOGO = "catalog.sqlite3"
+
+logger = logging.getLogger(__name__)
 
 # Layout de instalação (bootstrap.sh / systemd). Um `lupa-recorder doctor` rodado à mão,
 # fora de qualquer diretório, ainda tem que achar a config — o systemd resolve isso com
@@ -254,6 +258,19 @@ def _comando_doctor(args: argparse.Namespace) -> int:
     return 1 if falhas else 0
 
 
+def _live_root_utilizavel(live_root: Path | None) -> Path | None:
+    """O ao vivo mora em tmpfs (/run/lupa-recorder, criado pelo systemd). Rodando à mão, fora
+    do serviço, a pasta pode não existir nem ser criável — aí o ao vivo fica desligado em vez
+    de cada ffmpeg tentar (e falhar) abrir a saída."""
+    if live_root is None:
+        return None
+    alvo = live_root if live_root.exists() else live_root.parent
+    if alvo.exists() and os.access(alvo, os.W_OK):
+        return live_root
+    logger.warning("ao vivo desligado: %s não existe ou não é gravável", live_root)
+    return None
+
+
 def _comando_run(args: argparse.Namespace) -> int:
     # achado ao vivo (2026-08-28): sem isso, `run_forever`/`_matar` logavam sem hora
     # nenhuma — reconstruir a linha do tempo de um `kill -9` real exigia adivinhar pela
@@ -334,7 +351,13 @@ async def _supervisionar_todas_as_fontes(cfg: Config) -> int:
 
     system_root = cfg.agent.paths.system_root
     supervisores = [
-        SourceSupervisor(fonte, data_root, catalog_conn=catalog_conn, system_root=system_root)
+        SourceSupervisor(
+            fonte,
+            data_root,
+            catalog_conn=catalog_conn,
+            system_root=system_root,
+            live_root=_live_root_utilizavel(cfg.agent.paths.live_root),
+        )
         for fonte in cfg.channels.sources
     ]
     for sup in supervisores:
@@ -379,6 +402,8 @@ async def _supervisionar_todas_as_fontes(cfg: Config) -> int:
             player = url_player_assinada(ctx, fonte.slug, hoje, ttl_s=24 * 3600)
             print(f"  playlist ({fonte.slug}): {base}{url}")
             print(f"  player   ({fonte.slug}): {base}{player}", flush=True)
+            if fonte.live and cfg.agent.paths.live_root is not None:
+                print(f"  ao vivo  ({fonte.slug}): {base}{url_ao_vivo_assinada(ctx, fonte.slug, ttl_s=24 * 3600)}", flush=True)
 
         await asyncio.gather(*tarefas)
     finally:

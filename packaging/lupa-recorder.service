@@ -12,6 +12,13 @@ Wants=network-online.target
 Type=simple
 User=lupa
 Group=lupa
+# placa de captura HDMI (protocol=v4l2): /dev/video* é do grupo video, a placa de som da
+# captura é do grupo audio.
+SupplementaryGroups=video audio
+# /run/lupa-recorder (tmpfs) — o HLS curto do "ao vivo" de cada fonte (paths.live_root).
+# Some no stop/reboot de propósito: é transitório e não pode gastar o SSD.
+RuntimeDirectory=lupa-recorder
+RuntimeDirectoryMode=0755
 WorkingDirectory=/var/lib/lupa-recorder
 ExecStart=/opt/lupa-recorder/current/bin/lupa-recorder run
 # processo volta sozinho depois de crash OU de queda de energia (com o recover no boot).

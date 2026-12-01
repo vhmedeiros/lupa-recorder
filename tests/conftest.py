@@ -19,6 +19,7 @@ name = "recorder-teste"
 [paths]
 data_root = "{data_root}"
 system_root = "{system_root}"
+live_root = "{live_root}"
 [security]
 hmac_secret = "segredo-de-teste-com-mais-de-16-chars"
 [http]
@@ -78,8 +79,9 @@ def ambiente(tmp_path):
     system_root = tmp_path / "system"
     data_root.mkdir()
     system_root.mkdir()
+    live_root = tmp_path / "live"
     (tmp_path / "agent.toml").write_text(
-        _AGENT_TOML.format(data_root=data_root, system_root=system_root)
+        _AGENT_TOML.format(data_root=data_root, system_root=system_root, live_root=live_root)
     )
     (tmp_path / "channels.yaml").write_text(_CHANNELS_YAML)
     cfg = Config.load(tmp_path / "agent.toml", tmp_path / "channels.yaml")
@@ -113,6 +115,15 @@ def contexto(ambiente):
         f"WEBVTT\n\n00:00:00.000 --> 00:01:00.000\n/v1/thumbs/tv-y/{hoje}/sprites/00.jpg#xywh=0,0,160,90\n"
     )
     (dia_thumbs / "sprites" / "00.jpg").write_bytes(b"\xff\xd8\xff\xe0JFIF-fake")
+
+    # o que o muxer hls do ffmpeg deixa na pasta do ao vivo (segmentos pelo nome, relativos)
+    pasta_live = cfg.agent.paths.live_root / "radio-x"
+    pasta_live.mkdir(parents=True)
+    (pasta_live / "index.m3u8").write_text(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:7\n"
+        "#EXTINF:2.000000,\n7.ts\n#EXTINF:2.000000,\n8.ts\n"
+    )
+    (pasta_live / "7.ts").write_bytes(b"LIVE-TS")
 
     ctx = ContextoServidor(config=cfg, caminho_catalogo=caminho_catalogo, probe_fn=_fake_probe)
     yield ctx

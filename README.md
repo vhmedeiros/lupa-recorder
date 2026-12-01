@@ -24,7 +24,10 @@ máquinas com ciclo de release próprio, precisa ser leve).
 1.6, 1.7, 1.8). O servidor de casa gravou 44 dias seguidos (31/08 → 14/10/2026) com 99,8% de
 disponibilidade — 72h (C12) e virada de meia-noite (C8) aprovados. A 0.2.0 corrige os achados
 dessa rodada (YouTube com deno, uv + versões fixas, journal persistente, duração medida na
-captura); falta validá-la no servidor de casa. DVB (1.3) adiado sem previsão (GRV-01). 261 testes.
+captura) e já roda no servidor de casa. A 0.2.1 (MVP de 20/12) traz a **placa de captura HDMI**
+(`protocol=v4l2`, encode x264), o **ao vivo** por canal (`/v1/live/<fonte>/index.m3u8`, ~6–10 s de
+atraso, abre no VLC), o resumo do dia (`/v1/day`) e URLs relativas (para o repasse da Lupa).
+DVB (1.3) adiado sem previsão (GRV-01). 290 testes.
 Ver
 [`fase1-gravador-autonomo.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/fase1-gravador-autonomo.md)
 pro checklist completo.
@@ -32,6 +35,8 @@ pro checklist completo.
 - `lupa-recorder run` — grava as fontes do `channels.yaml` **e** sobe o HTTP local
   (`http://127.0.0.1:8383/v1/` + IP da tailnet: playlist sintética, segmentos com Range,
   miniaturas). Recusa iniciar se o relógio estiver > 2s fora (`--ignorar-relogio` de escape).
+- Ao vivo de um canal no VLC: `echo "http://<ip-tailnet>:8383$(sudo python3 packaging/sign-url.py live <fonte>)"`
+  (o `run` também imprime o link de cada fonte no boot: `journalctl -u lupa-recorder | grep 'ao vivo'`).
 - `lupa-recorder doctor` — checa as pré-condições da máquina (`--json`, `--sem-rede`); grava o
   resultado no catálogo (o timer systemd roda de 15 em 15 min).
 - `lupa-recorder bench` — mede a capacidade da máquina → `{system_root}/bench.json`.

@@ -209,6 +209,41 @@ def _url_de_video_avulso(url: str) -> bool:
     return any(t in url for t in ("watch?v=", "youtu.be/", "youtube.com/live/"))
 
 
+def checar_placas_captura(cfg: Config | None, *, existe=lambda c: Path(c).exists()) -> list[Checagem]:
+    """Fontes `protocol=v4l2`: o device de vídeo existe? Duas fontes no mesmo device? (Placas
+    iguais repetem o nome em /dev/v4l/by-id — por isso o cadastro é por by-path; dois
+    cadastros apontando pro mesmo device é erro de digitação que só aparece como uma fonte
+    eternamente em "device ocupado".)"""
+    if cfg is None:
+        return []
+    fontes = [s for s in cfg.channels.sources if s.protocol == Protocol.v4l2]
+    out = []
+    vistos: dict[str, str] = {}
+    for fonte in fontes:
+        dev = fonte.video_device or ""
+        if dev in vistos:
+            out.append(
+                Checagem(
+                    f"placa {fonte.slug}",
+                    Status.falha,
+                    f"{dev} já é usado pela fonte {vistos[dev]} — a placa só abre pra um processo",
+                )
+            )
+            continue
+        vistos[dev] = fonte.slug
+        if existe(dev):
+            out.append(Checagem(f"placa {fonte.slug}", Status.ok, dev))
+        else:
+            out.append(
+                Checagem(
+                    f"placa {fonte.slug}",
+                    Status.falha,
+                    f"{dev} não existe — placa desconectada ou em outra porta USB",
+                )
+            )
+    return out
+
+
 def checar_escrita(cfg: Config | None) -> list[Checagem]:
     if cfg is None:
         return []
@@ -305,6 +340,7 @@ def rodar_todas(
     out.extend(checar_ferramentas(cfg))
     out.append(checar_relogio())
     out.extend(checar_config(cfg, erro_carga_config))
+    out.extend(checar_placas_captura(cfg))
     out.extend(checar_escrita(cfg))
     out.append(checar_porta_http(cfg))
     if incluir_rede:

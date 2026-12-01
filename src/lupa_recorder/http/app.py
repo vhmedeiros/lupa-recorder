@@ -45,6 +45,7 @@ from lupa_recorder.http.auth import (
     verificar,
     verificar_escopo,
 )
+from lupa_recorder.http.dia import TrechoSegmento, resumir_dia
 from lupa_recorder.http.player_page import PAGINA_PLAYER
 from lupa_recorder.http.playlist import EntradaSegmento, montar_playlist
 from lupa_recorder.probe import ProbeError, ResultadoProbe, probe, resultado_para_json
@@ -58,6 +59,11 @@ SIOCGIFADDR = 0x8915  # ioctl Linux: "me dá o IPv4 desta interface"
 ROTA_PLAY = re.compile(r"^/v1/play/([a-z0-9-]+)/(\d{4}-\d{2}-\d{2})\.m3u8$")
 ROTA_SEG = re.compile(r"^/v1/seg/([a-z0-9-]+)/(\d{4}-\d{2}-\d{2})/(\d{6})\.ts$")
 ROTA_THUMBS = re.compile(r"^/v1/thumbs/([a-z0-9-]+)/(.+)$")
+ROTA_DAY = re.compile(r"^/v1/day/([a-z0-9-]+)/(\d{4}-\d{2}-\d{2})\.json$")
+ROTA_LIVE = re.compile(r"^/v1/live/([a-z0-9-]+)/(index\.m3u8|\d{1,9}\.ts)$")
+# O token do ao vivo usa o mesmo HMAC de escopo, com este "dia" fixo — não tem data, e um
+# token de um dia qualquer não deve abrir o ao vivo (nem o contrário).
+ESCOPO_AO_VIVO = "ao-vivo"
 _RE_DATA = re.compile(r"\d{4}-\d{2}-\d{2}")
 _COMPONENTE_SEGURO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -119,6 +125,13 @@ def url_player_assinada(
     sem CORS nem servidor de arquivos separado."""
     query = query_escopo_assinada(ctx.secret, slug, data_iso, ttl_s=ttl_s)
     return f"/v1/player?fonte={slug}&dia={data_iso}&{query}"
+
+
+def url_ao_vivo_assinada(ctx: ContextoServidor, slug: str, *, ttl_s: int = TTL_PADRAO_S) -> str:
+    """`/v1/live/{slug}/index.m3u8?e=&s=` — o HLS curto do ao vivo (atraso ~6–10 s), pra
+    abrir no VLC e conferir o canal sintonizado no aparelho."""
+    query = query_escopo_assinada(ctx.secret, slug, ESCOPO_AO_VIVO, ttl_s=ttl_s)
+    return f"/v1/live/{slug}/index.m3u8?{query}"
 
 
 def _data_dos_thumbs(resto: str) -> str | None:
@@ -295,6 +308,16 @@ class _HandlerHttp(BaseHTTPRequestHandler):
             if self._auth_escopo_ok(slug, data_iso, params):
                 self._rota_seg(slug, data_iso, hhmmss)
             return
+        if m := ROTA_DAY.match(caminho):
+            slug, data_iso = m.groups()
+            if self._auth_escopo_ok(slug, data_iso, params):
+                self._rota_dia(slug, data_iso)
+            return
+        if m := ROTA_LIVE.match(caminho):
+            slug, arquivo = m.groups()
+            if self._auth_escopo_ok(slug, ESCOPO_AO_VIVO, params):
+                self._rota_ao_vivo(slug, arquivo, query_bruta)
+            return
         if m := ROTA_THUMBS.match(caminho):
             slug, resto = m.groups()
             data_iso = _data_dos_thumbs(resto)
@@ -400,8 +423,10 @@ class _HandlerHttp(BaseHTTPRequestHandler):
                 continue
             hhmmss = seg.started_at.split("T")[1].replace(":", "")
             # ecoa o mesmo token de escopo do request — URL idêntica em toda recarga da
-            # playlist EVENT (o token cobre `(fonte, dia)`, igual pra todo segmento do dia)
-            url_seg = f"/v1/seg/{slug}/{data_iso}/{hhmmss}.ts?{query_bruta}"
+            # playlist EVENT (o token cobre `(fonte, dia)`, igual pra todo segmento do dia).
+            # URL **relativa** (a playlist mora em /v1/play/{slug}/): funciona igual acessando
+            # o agente direto ou atrás do repasse da Lupa (/rec/<gravador>/v1/...).
+            url_seg = f"../../seg/{slug}/{data_iso}/{hhmmss}.ts?{query_bruta}"
             entradas.append(
                 EntradaSegmento(
                     started_at=datetime.fromisoformat(seg.started_at).astimezone(),
@@ -456,13 +481,87 @@ class _HandlerHttp(BaseHTTPRequestHandler):
             texto = caminho.read_text()
         except OSError:
             return self._erro(404, "não encontrado")
+        # o VTT é servido em /v1/thumbs/{slug}/{data}.vtt — as imagens viram caminho
+        # relativo a essa pasta (funciona direto no agente e atrás do repasse /rec/<gravador>/).
+        prefixo = f"/v1/thumbs/{caminho.parent.parent.name}/"
         linhas = []
         for linha in texto.splitlines():
             if linha.startswith("/v1/thumb"):
                 base, _, frag = linha.partition("#")
+                if base.startswith(prefixo):
+                    base = base[len(prefixo) :]
                 linha = f"{base}?{query_bruta}" + (f"#{frag}" if frag else "")
             linhas.append(linha)
         self._corpo(("\n".join(linhas) + "\n").encode(), "text/vtt; charset=utf-8")
+
+    def _rota_dia(self, slug: str, data_iso: str) -> None:
+        fonte = self.ctx.fonte(slug)
+        if fonte is None:
+            return self._erro(404, f"fonte {slug!r} não cadastrada")
+        conn = self.ctx.abrir_catalogo()
+        segmentos = []
+        try:
+            if conn is not None:
+                segmentos = listar_segmentos_do_dia(conn, slug, data_iso)
+        finally:
+            if conn is not None:
+                conn.close()
+        dia_corrente = data_iso == date.today().isoformat()
+        trechos = [
+            TrechoSegmento(
+                started_at=datetime.fromisoformat(seg.started_at).astimezone(),
+                duration_ms=seg.duration_ms,
+                partial=seg.state == SegmentState.partial,
+            )
+            for seg in segmentos
+            if seg.state != SegmentState.purged
+        ]
+        corpo = resumir_dia(
+            trechos,
+            segment_seconds=fonte.segment_seconds,
+            agora=datetime.now().astimezone() if dia_corrente else None,
+        )
+        corpo.update(
+            {
+                "fonte": slug,
+                "data": data_iso,
+                "kind": str(fonte.kind),
+                "archive_profile": fonte.archive_profile,
+                "thumbnails": fonte.thumbnails,
+                "dia_corrente": dia_corrente,
+                "expirados": sum(1 for seg in segmentos if seg.state == SegmentState.purged),
+            }
+        )
+        self._json(corpo)
+
+    def _rota_ao_vivo(self, slug: str, arquivo: str, query_bruta: str) -> None:
+        fonte = self.ctx.fonte(slug)
+        live_root = self.ctx.config.agent.paths.live_root
+        if fonte is None or not fonte.live or live_root is None:
+            return self._erro(404, "ao vivo indisponível para esta fonte")
+        alvo = resolver_dentro(live_root, slug, arquivo)
+        if alvo is None or not alvo.is_file():
+            return self._erro(404, "ao vivo ainda não começou (ou a captura está parada)")
+        if arquivo.endswith(".ts"):
+            return self._servir_arquivo(alvo, "video/mp2t")
+        # a playlist do ffmpeg lista os segmentos pelo nome ("12.ts", relativos à pasta);
+        # ecoa o token em cada um, como na playlist do dia.
+        try:
+            texto = alvo.read_text()
+        except OSError:
+            return self._erro(404, "ao vivo indisponível")
+        linhas = [
+            f"{ln}?{query_bruta}" if ln and not ln.startswith("#") else ln
+            for ln in texto.splitlines()
+        ]
+        self.send_response(200)
+        corpo = ("\n".join(linhas) + "\n").encode()
+        self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+        self.send_header("Content-Length", str(len(corpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(corpo)
 
     def _rota_probe(self) -> None:
         try:
