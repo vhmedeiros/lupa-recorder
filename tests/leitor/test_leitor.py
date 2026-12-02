@@ -215,3 +215,27 @@ def test_dia_e_o_da_lupa_mesmo_com_a_maquina_em_outro_fuso(tmp_path, monkeypatch
     finally:
         monkeypatch.delenv("TZ")
         time.tzset()
+
+
+
+def test_vtt_com_os_jpg_do_legado(tmp_path):
+    """Rolo de quadros do Estúdio a partir dos .jpg do legado (um por bloco de 4 min)."""
+    from lupa_leitor.http_leitor import vtt_do_legado
+    from lupa_recorder.catalog.models import Segment
+
+    pasta = tmp_path / "Band"
+    pasta.mkdir()
+    (pasta / "14.00.00-14.04.00.mp4").write_bytes(b"x")
+    (pasta / "14.00.00-14.04.00.jpg").write_bytes(b"jpg")
+    (pasta / "14.04.00-14.08.00.mp4").write_bytes(b"x")  # sem .jpg: fica fora do VTT
+    # neste teste a "Lupa" está no mesmo fuso da máquina (o caso de fuso diferente está noutro teste)
+    lupa = datetime(2026, 12, 2, 14, 0, 7).astimezone().utcoffset().total_seconds() / 3600
+    segs = [
+        Segment(source_slug="band", path=str(pasta / "14.00.00-14.04.00.mp4"), started_at="2026-12-02T14:00:07", bytes=1, duration_ms=240000),
+        Segment(source_slug="band", path=str(pasta / "14.04.00-14.08.00.mp4"), started_at="2026-12-02T14:04:07", bytes=1, duration_ms=240000),
+    ]
+    vtt = vtt_do_legado(segs, "2026-12-02", int(lupa), "e=1&s=x")
+    assert vtt.startswith("WEBVTT")
+    assert "14:00:07.000 --> 14:04:07.000" in vtt
+    assert "2026-12-02/legado/20261202140007.jpg?e=1&s=x" in vtt
+    assert "20261202140407" not in vtt
