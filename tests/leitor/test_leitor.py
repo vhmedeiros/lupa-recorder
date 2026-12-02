@@ -170,3 +170,25 @@ def test_disco_informado_e_o_das_gravacoes(tmp_path):
     assert disco_das_gravacoes([vazio, cheio], descobertos) == cheio
     assert disco_das_gravacoes([vazio, cheio], []) == vazio
     assert disco_das_gravacoes([], []) is None
+
+
+
+def test_hoje_primeiro_mais_novo_primeiro_e_cancelavel(tmp_path):
+    """Achado de campo 02/12/2026 (BOV06): o leitor pôs em dia ~2.800 blocos de ontem antes de hoje."""
+    from lupa_leitor.indexador import dias_para_olhar
+
+    assert dias_para_olhar(date(2026, 12, 2)) == ["2026-12-02", "2026-12-01"]
+    canal = _canal(tmp_path)
+    pasta = Path(canal.pasta_do_dia(date.today().isoformat()))
+    for i, nome in enumerate(["14.00.00-14.04.00.mp4", "14.04.00-14.08.00.mp4", "14.08.00-14.12.00.mp4"]):
+        _bloco(pasta, nome, 400 - i * 100)
+    assert [f.name for f in blocos_prontos(pasta, time.time())][0] == "14.08.00-14.12.00.mp4"
+    conn = conectar(tmp_path / "cat.sqlite3")
+    medidos = []
+
+    def medir(arq, kind):
+        medidos.append(arq.name)
+        return Medida(240.0, [0.0])
+
+    n = ciclo(conn, canal, medir_fn=medir, cancelado=lambda: len(medidos) >= 1)
+    assert n == 1 and medidos == ["14.08.00-14.12.00.mp4"]  # parou no meio do lote

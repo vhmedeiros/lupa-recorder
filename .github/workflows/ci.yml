@@ -56,6 +56,16 @@ jobs:
       - name: lupa-leitor --version
         run: uv run lupa-leitor --version
 
+      # O mesmo que o install.ps1 faz: instalação NÃO editável num venv separado (achado de campo
+      # 02/12/2026: a 0.1.1 quebrou na BOV06 com ImportError de lupa_recorder.__version__).
+      - name: Instalação como o install.ps1 (não editável)
+        shell: pwsh
+        run: |
+          $env:UV_PROJECT_ENVIRONMENT = "$env:RUNNER_TEMP\leitor-release"
+          uv sync --frozen --no-dev --no-editable
+          & "$env:RUNNER_TEMP\leitor-release\Scripts\lupa-leitor.exe" --version
+          Get-Content "$env:RUNNER_TEMP\leitor-release\Lib\site-packages\lupa_recorder\__init__.py"
+
       - name: Instalador Windows (sintaxe PowerShell)
         shell: pwsh
         run: |

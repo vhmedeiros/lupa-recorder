@@ -91,10 +91,20 @@ $env:UV_PYTHON_INSTALL_DIR = Join-Path $Raiz 'python'
 $env:UV_PYTHON_PREFERENCE = 'only-managed'
 $env:UV_CACHE_DIR = Join-Path $Raiz 'ferramentas\cache-uv'
 $env:UV_PROJECT_ENVIRONMENT = $venv
+# Instalacao limpa desta versao (achado de campo 02/12/2026 na BOV06: uma reinstalacao por cima
+# saiu com o pacote quebrado). Se o servico roda justamente desta pasta, para antes de apagar.
+if (Test-Path $venv) {
+    $alvoAtual = (Get-Item (Join-Path $Raiz 'current') -ErrorAction SilentlyContinue).Target
+    if ($alvoAtual -and ((@($alvoAtual)[0]).TrimEnd('\') -eq $venv.TrimEnd('\'))) {
+        Stop-Service -Name $SERVICO -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3
+    }
+    Remove-Item $venv -Recurse -Force
+}
 Push-Location $Repo
 try {
     Rodar $uv @('python', 'install')
-    Rodar $uv @('sync', '--frozen', '--no-dev', '--no-editable')
+    # --reinstall-package: o pacote do proprio repo e sempre reconstruido (nada do cache do uv)
+    Rodar $uv @('sync', '--frozen', '--no-dev', '--no-editable', '--reinstall-package', 'lupa-recorder')
 } finally { Pop-Location }
 $instalada = (& (Join-Path $venv 'Scripts\lupa-leitor.exe') --version)
 if ($instalada -ne "lupa-leitor $versao") { throw "versao instalada ($instalada) diferente de $versao" }
