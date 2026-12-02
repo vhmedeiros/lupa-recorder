@@ -27,7 +27,8 @@ máquinas com ciclo de release próprio, precisa ser leve).
 > ### 🪟 Lupa Leitor (`lupa-leitor`) — produto próprio neste repo
 >
 > Para os gravadores **Windows** do sistema legado SMI: **só lê** o que o legado grava e entrega à
-> Lupa (Estúdio, clipes, heartbeat), sem alterar nada dele. Ver [`docs/leitor.md`](docs/leitor.md).
+> Lupa (Estúdio, clipes, heartbeat), sem alterar nada dele. **Em produção na BOV06 e na SPO08
+> (0.1.4).** Ver [`docs/leitor.md`](docs/leitor.md).
 
 ## Status
 
