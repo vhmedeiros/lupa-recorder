@@ -19,17 +19,18 @@ import re
 import shutil
 import subprocess
 import threading
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from lupa_recorder.catalog.models import SegmentState, listar_segmentos_do_dia
 from lupa_recorder.ferramentas import localizar
 from lupa_recorder.http.app import ContextoServidor, _HandlerHttp
+from lupa_recorder.http.dia import TrechoSegmento, resumir_dia
 from lupa_recorder.http.playlist import EntradaSegmento, montar_playlist
 
 logger = logging.getLogger(__name__)
 
-ROTA_FATIA = re.compile(r"^/v1/fatia/([a-z0-9-]+)/(\d{4}-\d{2}-\d{2})/(\d{6})/(\d{1,9})\.ts$")
+ROTA_FATIA = re.compile(r"^/v1/fatia/([a-z0-9-]+)/(\d{4}-\d{2}-\d{2})/(\d{14})/(\d{1,9})\.ts$")
 CACHE_MAX_BYTES = 2 * 1024**3  # teto do cache de pedaços (limpo do mais antigo)
 _trava_cache = threading.Lock()
 
@@ -49,6 +50,30 @@ def cortes_do_segmento(fatias_json: str | None, duracao_s: float) -> list[tuple[
         if t1 > t0:
             pedacos.append((float(t0), round(t1 - t0, 3)))
     return pedacos or [(0.0, duracao_s)]
+
+
+def segmentos_do_dia_da_lupa(conn, slug: str, data_iso: str, fuso_lupa_horas: int, *, incluir_purgados=False):
+    """Os blocos cujo INÍCIO cai no dia `data_iso` no fuso da Lupa. O catálogo agrupa pelo dia da
+    máquina (hora local); com a máquina noutro fuso (BOV06: UTC−4 × Lupa UTC−3), o dia da Lupa
+    atravessa dois dias da máquina — achado de campo 02/12/2026: às 00:40 de Brasília o Estúdio
+    pedia 02/12 e a BOV06 (23:40 de 01/12) não tinha nada, "0% do dia gravado"."""
+    fuso = timezone(timedelta(hours=fuso_lupa_horas))
+    dia = date.fromisoformat(data_iso)
+    vistos, lista = set(), []
+    for d in (dia - timedelta(days=1), dia, dia + timedelta(days=1)):
+        for seg in listar_segmentos_do_dia(conn, slug, d.isoformat(), incluir_purgados=incluir_purgados):
+            if seg.started_at in vistos:
+                continue
+            if datetime.fromisoformat(seg.started_at).astimezone(fuso).date() == dia:
+                vistos.add(seg.started_at)
+                lista.append(seg)
+    return sorted(lista, key=lambda s: s.started_at)
+
+
+def chave_do_bloco(started_at: str) -> str:
+    """Identificador do bloco na URL do pedaço: AAAAMMDDHHMMSS (hora local da máquina) — único mesmo
+    quando o dia da Lupa junta blocos de dois dias da máquina."""
+    return started_at[:19].replace("-", "").replace("T", "").replace(":", "")
 
 
 def comando_fatia(ffmpeg: str, arquivo: Path, t0: float, dur: float, saida: Path) -> list[str]:
@@ -85,14 +110,35 @@ class HandlerLeitor(_HandlerHttp):
             return
         return super()._despachar_get(caminho, params, query_bruta)
 
-    def _segmentos(self, slug: str, data_iso: str):
+    def _segmentos(self, slug: str, data_iso: str, *, incluir_purgados=False):
         conn = self.ctx.abrir_catalogo()
         if conn is None:
             return []
         try:
-            return [s for s in listar_segmentos_do_dia(conn, slug, data_iso) if s.state != SegmentState.purged]
+            fuso = self.ctx.config.agent.legado.fuso_lupa_horas
+            segs = segmentos_do_dia_da_lupa(conn, slug, data_iso, fuso, incluir_purgados=incluir_purgados)
         finally:
             conn.close()
+        return segs if incluir_purgados else [s for s in segs if s.state != SegmentState.purged]
+
+    def _rota_dia(self, slug: str, data_iso: str) -> None:
+        fonte = self.ctx.fonte(slug)
+        if fonte is None:
+            return self._erro(404, f"fonte {slug!r} não cadastrada")
+        todos = self._segmentos(slug, data_iso, incluir_purgados=True)
+        fuso = timezone(timedelta(hours=self.ctx.config.agent.legado.fuso_lupa_horas))
+        agora = datetime.now(fuso)
+        dia_corrente = data_iso == agora.date().isoformat()
+        trechos = [
+            TrechoSegmento(started_at=datetime.fromisoformat(s.started_at).astimezone(),
+                           duration_ms=s.duration_ms, partial=s.state == SegmentState.partial)
+            for s in todos if s.state != SegmentState.purged
+        ]
+        corpo = resumir_dia(trechos, segment_seconds=fonte.segment_seconds, agora=agora if dia_corrente else None)
+        corpo.update({"fonte": slug, "data": data_iso, "kind": str(fonte.kind), "archive_profile": fonte.archive_profile,
+                      "thumbnails": fonte.thumbnails, "dia_corrente": dia_corrente,
+                      "expirados": sum(1 for s in todos if s.state == SegmentState.purged)})
+        self._json(corpo)
 
     def _rota_play(self, slug: str, data_iso: str, query_bruta: str) -> None:
         fonte = self.ctx.fonte(slug)
@@ -100,7 +146,7 @@ class HandlerLeitor(_HandlerHttp):
             return self._erro(404, f"fonte {slug!r} não cadastrada")
         entradas = []
         for seg in self._segmentos(slug, data_iso):
-            hhmmss = seg.started_at.split("T")[1][:8].replace(":", "")
+            hhmmss = chave_do_bloco(seg.started_at)
             duracao = (seg.duration_ms or fonte.segment_seconds * 1000) / 1000
             pedacos = [
                 (t0, dur, f"../../fatia/{slug}/{data_iso}/{hhmmss}/{round(t0 * 1000)}.ts?{query_bruta}")
@@ -110,13 +156,13 @@ class HandlerLeitor(_HandlerHttp):
                 started_at=datetime.fromisoformat(seg.started_at).astimezone(),
                 url="", duration_ms=seg.duration_ms, pedacos_url=pedacos,
             ))
-        dia_corrente = data_iso == date.today().isoformat()
+        fuso = timezone(timedelta(hours=self.ctx.config.agent.legado.fuso_lupa_horas))
+        dia_corrente = data_iso == datetime.now(fuso).date().isoformat()
         m3u8 = montar_playlist(entradas, dia_corrente=dia_corrente, segment_seconds=fonte.segment_seconds)
         self._corpo(m3u8.encode(), "application/vnd.apple.mpegurl")
 
     def _rota_fatia(self, slug: str, data_iso: str, hhmmss: str, ms: int) -> None:
-        seg = next((s for s in self._segmentos(slug, data_iso)
-                    if s.started_at.split("T")[1][:8].replace(":", "") == hhmmss), None)
+        seg = next((s for s in self._segmentos(slug, data_iso) if chave_do_bloco(s.started_at) == hhmmss), None)
         if seg is None or not Path(seg.path).is_file():
             return self._erro(404, "bloco não encontrado (o legado pode ter apagado)")
         duracao = (seg.duration_ms or 0) / 1000
