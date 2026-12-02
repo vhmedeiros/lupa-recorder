@@ -20,6 +20,7 @@ import logging
 import re
 import sqlite3
 import subprocess
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -106,14 +107,20 @@ def blocos_prontos(pasta: Path, agora_ts: float) -> list[Path]:
             continue
         if st.st_size > 0 and agora_ts - st.st_mtime >= ESTAVEL_S:
             prontos.append(f)
-    return sorted(prontos)
+    # do mais novo para o mais antigo: o Estúdio fica útil logo, mesmo quando há um dia inteiro
+    # para pôr em dia (achado de campo 02/12/2026 na BOV06: ~2.800 blocos de ontem antes dos de hoje)
+    return sorted(prontos, reverse=True)
 
 
 def indexar_pasta(conn: sqlite3.Connection, canal: CanalLegado, pasta: Path, dia_catalogo: str, *,
-                  agora_ts: float, conhecidos: set[str], medir_fn: Callable[..., Medida | None] = medir) -> int:
-    """Indexa os blocos novos de UMA pasta do legado. Devolve quantos entraram."""
+                  agora_ts: float, conhecidos: set[str], medir_fn: Callable[..., Medida | None] = medir,
+                  cancelado: Callable[[], bool] = lambda: False) -> int:
+    """Indexa os blocos novos de UMA pasta do legado. Devolve quantos entraram. Para no meio se
+    `cancelado()` (o canal foi parado ou alterado na Lupa — não espera o lote inteiro)."""
     novos = 0
     for arquivo in blocos_prontos(pasta, agora_ts):
+        if cancelado():
+            break
         caminho = str(arquivo)
         if caminho in conhecidos:
             continue
@@ -147,21 +154,24 @@ def reconciliar(conn: sqlite3.Connection, slug: str, dia_iso: str) -> int:
 
 
 def dias_para_olhar(hoje: date) -> list[str]:
-    """A pasta de hoje e a de ontem (o bloco da virada da meia-noite cai na pasta de ontem)."""
-    return [(hoje - timedelta(days=1)).isoformat(), hoje.isoformat()]
+    """A pasta de hoje e a de ontem (o bloco da virada da meia-noite cai na pasta de ontem) —
+    HOJE PRIMEIRO, para o Estúdio ter o dia corrente o quanto antes."""
+    return [hoje.isoformat(), (hoje - timedelta(days=1)).isoformat()]
 
 
 def ciclo(conn: sqlite3.Connection, canal: CanalLegado, *, agora: datetime | None = None,
-          medir_fn: Callable[..., Medida | None] = medir) -> int:
+          medir_fn: Callable[..., Medida | None] = medir, cancelado: Callable[[], bool] = lambda: False) -> int:
     agora = agora or datetime.now()
     novos = 0
     for dia in dias_para_olhar(agora.date()):
+        if cancelado():
+            break
         conhecidos = {s.path for s in listar_segmentos_do_dia(conn, canal.slug, dia, incluir_purgados=True)}
         # o catálogo é organizado pelo início real; o bloco pode ter começado na véspera
         vespera = (date.fromisoformat(dia) - timedelta(days=1)).isoformat()
         conhecidos |= {s.path for s in listar_segmentos_do_dia(conn, canal.slug, vespera, incluir_purgados=True)}
         novos += indexar_pasta(conn, canal, canal.pasta_do_dia(dia), dia, agora_ts=agora.timestamp(),
-                               conhecidos=conhecidos, medir_fn=medir_fn)
+                               conhecidos=conhecidos, medir_fn=medir_fn, cancelado=cancelado)
         reconciliar(conn, canal.slug, dia)
     return novos
 
@@ -179,16 +189,19 @@ class IndexadorCanal:
         self.medir_fn = medir_fn
         self.estado = "parado"
         self.ultimo_erro = ""
+        self._cancelar = threading.Event()
 
     def _um_ciclo(self) -> int:
         conn = conectar(self.caminho_db)
         try:
-            return ciclo(conn, self.source, medir_fn=self.medir_fn)
+            return ciclo(conn, self.source, medir_fn=self.medir_fn, cancelado=self._cancelar.is_set)
         finally:
             conn.close()
 
     async def run_forever(self, parar: asyncio.Event) -> None:
         self.estado = "rodando"
+        vigia = asyncio.ensure_future(parar.wait())
+        vigia.add_done_callback(lambda _: self._cancelar.set())  # interrompe o lote no próximo arquivo
         while not parar.is_set():
             try:
                 novos = await asyncio.to_thread(self._um_ciclo)
