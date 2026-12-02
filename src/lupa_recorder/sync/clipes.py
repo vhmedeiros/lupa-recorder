@@ -120,10 +120,14 @@ def escolher_trecho(
 def comando_corte(
     ffmpeg: str, lista: Path, saida: Path, trecho: Trecho, *, kind: str, formato_audio: str
 ) -> list[str]:
+    # O começo do clipe vai na LISTA (`inpoint`, ver conteudo_lista), não em `-ss`: com o
+    # demuxer concat + `-c copy`, o `-ss` não descartava nada — o MP4 levava tudo desde o
+    # começo do 1º segmento de 4 min (escondido por uma edit list: a duração parecia certa,
+    # mas um clipe de 2min43s pesava 104 MB em vez de ~43 MB; achado de campo 01/12/2026).
+    # O fim é por duração (`-t`), que conta a partir do `inpoint`.
     cmd = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-f", "concat", "-safe", "0",
-        "-ss", f"{trecho.deslocamento_s:.3f}",
         "-i", str(lista),
         "-t", f"{trecho.duracao_s:.3f}",
     ]
@@ -134,6 +138,33 @@ def comando_corte(
     else:
         cmd += ["-map", "0:a:0", "-c", "copy", "-movflags", "+faststart", "-f", "mp4"]
     return [*cmd, str(saida)]
+
+
+def conteudo_lista(trecho: Trecho, inicio_relogio_s: float = 0.0) -> str:
+    """Lista do demuxer concat com o `inpoint` no 1º arquivo. O `inpoint` é no relógio interno
+    do arquivo, que no MPEG-TS não começa em 0 (o muxer começa em ~1,4 s): sem somar o
+    `start_time`, o áudio entrava 1,4 s antes do ponto marcado. A imagem começa no 1º
+    quadro-chave a partir do ponto (a placa força um a cada 2 s)."""
+    linhas = []
+    for i, arquivo in enumerate(trecho.arquivos):
+        linhas.append(f"file '{arquivo}'\n")
+        if i == 0 and trecho.deslocamento_s > 0:
+            linhas.append(f"inpoint {trecho.deslocamento_s + inicio_relogio_s:.3f}\n")
+    return "".join(linhas)
+
+
+def inicio_do_relogio(ffprobe: str | None, arquivo: Path) -> float:
+    """`start_time` do segmento (s); 0 se não der para medir."""
+    if not ffprobe:
+        return 0.0
+    try:
+        saida = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", str(arquivo)],
+            capture_output=True, text=True, timeout=30, check=False,
+        ).stdout.strip()
+        return max(0.0, float(saida))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0.0
 
 
 def extensao(kind: str, formato_audio: str) -> str:
@@ -210,7 +241,7 @@ def cortar_e_enviar(job: dict, fonte: SourceConfig, trecho: Trecho, pasta: Path,
     ext = extensao(str(fonte.kind), formato_audio)
 
     lista = pasta / "lista.txt"
-    lista.write_text("".join(f"file '{a}'\n" for a in trecho.arquivos))
+    lista.write_text(conteudo_lista(trecho, inicio_do_relogio(ffprobe, trecho.arquivos[0])))
     saida = pasta / f"clipe.{ext}"
     rodar(comando_corte(ffmpeg, lista, saida, trecho, kind=str(fonte.kind), formato_audio=formato_audio),
           timeout=max(120, trecho.duracao_s))
