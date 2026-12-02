@@ -158,3 +158,15 @@ def test_descobrir_canais_nas_pastas_do_legado(tmp_path):
     assert por_nome["Band"].tipo == "tv" and por_nome["20039"].tipo == "radio"
     assert por_nome["Band"].pasta.endswith(str(Path("stream") / "{data}" / "Band"))
     assert por_nome["Band"].blocos_hoje == 1
+
+
+
+def test_disco_informado_e_o_das_gravacoes(tmp_path):
+    """Achado de campo 02/12/2026 (BOV06): C:\\Sistema\\ftp\\arquivos vazio + D:\\... com as gravações."""
+    from lupa_leitor.cli import disco_das_gravacoes
+
+    vazio, cheio = tmp_path / "C" / "arquivos", tmp_path / "D" / "arquivos"
+    descobertos = [{"pasta": str(cheio / "stream" / "{data}" / "Band")}, {"pasta": str(cheio / "stream" / "{data}" / "Sbt")}]
+    assert disco_das_gravacoes([vazio, cheio], descobertos) == cheio
+    assert disco_das_gravacoes([vazio, cheio], []) == vazio
+    assert disco_das_gravacoes([], []) is None

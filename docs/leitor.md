@@ -79,7 +79,7 @@ algumas TVs do legado. TV sai em MP4 com capa, rádio em MP3.
 ```powershell
 Get-Service LupaLeitor                     # estado do serviço
 Restart-Service LupaLeitor                 # depois de mudar o leitor.toml
-Get-Content C:\lupa-leitor\logs\LupaLeitor.out.log -Tail 50
+Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # os registros do leitor saem aqui
 & C:\lupa-leitor\current\Scripts\lupa-leitor.exe descobrir --config C:\lupa-leitor\leitor.toml
 ```
 
