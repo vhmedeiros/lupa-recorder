@@ -25,6 +25,15 @@ essas máquinas viram gravadoras da Lupa (`lupa-recorder`) e o legado sai.
 | Canais | hls, http, youtube, rtsp, v4l2 | só `pasta_legado` (recusa os outros) |
 | Ao vivo | Sim | Não: o mais recente é o último bloco fechado |
 
+## Em produção (02/12/2026)
+
+| Máquina | Conteúdo | Fuso | IP Tailscale | Versão |
+|---|---|---|---|---|
+| **BOV06** (Boa Vista) | 8 TVs | UTC−4 | `100.119.27.91` | 0.1.4 |
+| **SPO08** (São Paulo) | ~60 rádios + 5 TVs | UTC−3 | `100.96.189.5` | 0.1.4 |
+
+Plano, andamento e passo a passo (instalar, cadastrar, atualizar): `Lupa/docs/gravacao-tv-radio/leitor-legado.md`.
+
 ## Como o legado grava (o que o leitor lê)
 
 ```
@@ -75,6 +84,18 @@ algumas TVs do legado. TV sai em MP4 com capa, rádio em MP3.
 
 **Atualizar:** copie a versão nova do repositório e rode o mesmo `install.ps1`. Os dados e a configuração ficam.
 
+## Configuração (`C:\lupa-leitor\leitor.toml`)
+
+| Seção | Campo | O quê |
+|---|---|---|
+| `[agent]` | `name` | Identidade da máquina (o instalador usa `leitor-<nome-do-computador>`) |
+| `[paths]` | `system_root`, `data_root` | Catálogo + cache de pedaços (`dados`) e rascunho dos clipes (`temp`) |
+| `[legado]` | `raizes` | Onde o legado grava. Vazio = `?:\Sistema\ftp\arquivos` em todos os discos |
+| `[legado]` | `fuso_lupa_horas` | Fuso da Lupa (padrão −3, Brasília). O "dia" do Estúdio é montado nele, mesmo com a máquina em outro fuso. **O relógio da máquina não é alterado** |
+| `[security]` | `hmac_secret` | Gerado pelo instalador; o mesmo valor vai na Lupa como "Segredo do vídeo" |
+| `[http]` | `port` | 8383 (firewall aberto só para a Tailscale) |
+| `[lupa]` | `url`, `recorder_key` | Endereço da Lupa e a chave mostrada em Gravadores → Novo gravador |
+
 ## Operar
 
 ```powershell
@@ -92,7 +113,17 @@ Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # o
 - **Disco:** o leitor não ocupa o disco do legado. O cache de pedaços fica em `C:\lupa-leitor\dados` (teto de 2 GB).
 - **Serviço como conta de sistema (LocalSystem):** é o que permite ler a linha de comando do ffmpeg do legado e as pastas dele. O leitor só lê.
 
-## Validação (01/12/2026)
+## Histórico de versões
+
+| Versão | PR | O quê |
+|---|---|---|
+| 0.1.0 | #9 | Primeira versão: indexador, pedaços do player do MP4/MP3, descoberta, cortes, heartbeat, config pela Lupa, instalador Windows, CI em Windows |
+| 0.1.1 | #10 | Heartbeat informa o disco das gravações (achado na BOV06: `C:` vazio, `D:` com o acervo) |
+| 0.1.2 | #11 | Indexa **hoje primeiro**, do mais novo ao mais antigo; para o canal no meio do lote; instalador reconstrói o pacote sempre |
+| 0.1.3 | #12 | Dia no **fuso da Lupa** (BOV06 em UTC−4: às 00:40 de Brasília o Estúdio via "0% do dia"); instalador acha a Tailscale em Program Files |
+| 0.1.4 | #13 | Rolo de quadros do Estúdio com os `.jpg` do legado |
+
+## Validação
 
 - **Prova do player**, com hls.js 1.7.4 (o do Estúdio), em WebKit e Firefox, sobre arquivos no formato do legado:
   - salto no segundo exato, mesmo com quadro-chave a cada 10 s;
@@ -103,4 +134,4 @@ Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # o
   - tocou no navegador;
   - clipe de TV de 70 s cruzando dois blocos saiu com **70,0 s**, na mesma taxa da gravação; MP3 de 45 s saiu com 45,0 s.
 - **CI:** testes do leitor também em Windows.
-- **Pendente:** campo na BOV06 (TV) e na SPO08 (rádio).
+- **Campo (02/12):** BOV06 (8 TVs) e SPO08 (rádios e TVs) em produção — Estúdio tocando, clipes cortados na máquina e prontos na Lupa.
