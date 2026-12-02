@@ -35,7 +35,12 @@ pedido na Lupa, corta com `-c copy` (MP4 na TV, M4A/MP3 no rádio), tira a capa 
 no R2 por URL pré-assinada (`sync/clipes.py`). A 0.2.5 corrige o **tamanho do clipe**: o
 começo vai no `inpoint` da lista do concat (somado ao relógio do `.ts`), não em `-ss` — antes o
 MP4 levava tudo desde o começo do segmento de 4 min (2min43s de TV pesava 104 MB, agora ~43 MB).
-DVB (1.3) adiado sem previsão (GRV-01). 314 testes.
+A **0.3.0** recebe a **configuração da Lupa** (tela Gravadores → "Gerenciar pela Lupa"):
+`sync/config_remota.py` baixa `/api/recorders/me/config` a cada 30 s, valida com as mesmas
+regras do `channels.yaml`, regrava o arquivo (o anterior vira `channels.yaml.anterior`) e o
+`capture/gerente.py` aplica **só a diferença** — trocar o link de uma rádio reinicia só ela, os
+outros canais seguem gravando. Config inválida não é aplicada (o erro aparece na Lupa). Sem a
+gerência ligada, nada muda: o YAML local manda. DVB (1.3) adiado sem previsão (GRV-01). 318 testes.
 Ver
 [`fase1-gravador-autonomo.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/fase1-gravador-autonomo.md)
 pro checklist completo.

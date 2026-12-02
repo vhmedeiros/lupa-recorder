@@ -132,7 +132,7 @@ async def executar_loop(
     do supervisor (2026-08-27) e do GC (1.5)."""
     sleep = sleep or asyncio.sleep
     while not stop_event.is_set():
-        for slug in slugs_tv:
+        for slug in list(slugs_tv):  # a lista muda com o agente rodando (GerenteDeFontes)
             try:
                 atualizar_dia(system_root, slug)
             except Exception:
