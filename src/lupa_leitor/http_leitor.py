@@ -30,6 +30,7 @@ from lupa_recorder.http.playlist import EntradaSegmento, montar_playlist
 
 logger = logging.getLogger(__name__)
 
+ROTA_JPG_LEGADO = re.compile(r"^(\d{4}-\d{2}-\d{2})/legado/(\d{14})\.jpg$")
 ROTA_FATIA = re.compile(r"^/v1/fatia/([a-z0-9-]+)/(\d{4}-\d{2}-\d{2})/(\d{14})/(\d{1,9})\.ts$")
 CACHE_MAX_BYTES = 2 * 1024**3  # teto do cache de pedaços (limpo do mais antigo)
 _trava_cache = threading.Lock()
@@ -74,6 +75,33 @@ def chave_do_bloco(started_at: str) -> str:
     """Identificador do bloco na URL do pedaço: AAAAMMDDHHMMSS (hora local da máquina) — único mesmo
     quando o dia da Lupa junta blocos de dois dias da máquina."""
     return started_at[:19].replace("-", "").replace("T", "").replace(":", "")
+
+
+def vtt_do_legado(segs, data_iso: str, fuso_lupa_horas: int, query: str) -> str:
+    """WebVTT do rolo de quadros do Estúdio a partir dos `.jpg` que o legado SMI grava ao lado de
+    cada bloco de TV (um por bloco de 4 min). Formato igual ao do gravador (thumbs/sprite.py):
+    horário em segundos desde a meia-noite do dia — no fuso da Lupa —, imagem avulsa (sem mosaico).
+    A URL de cada imagem é relativa a /v1/thumbs/<canal>/ e ecoa o token de escopo do dia."""
+    fuso = timezone(timedelta(hours=fuso_lupa_horas))
+    meia_noite = datetime.fromisoformat(f"{data_iso}T00:00:00").replace(tzinfo=fuso)
+    cues = []
+    for seg in segs:
+        if not Path(seg.path).with_suffix(".jpg").is_file():
+            continue
+        inicio = (datetime.fromisoformat(seg.started_at).astimezone(fuso) - meia_noite).total_seconds()
+        fim = inicio + (seg.duration_ms or 240_000) / 1000
+        inicio, fim = max(inicio, 0.0), min(fim, 86400.0)
+        if fim <= inicio:
+            continue
+        url = f"{data_iso}/legado/{chave_do_bloco(seg.started_at)}.jpg?{query}"
+        cues.append(f"{_ts(inicio)} --> {_ts(fim)}\n{url}")
+    return "WEBVTT\n\n" + "\n\n".join(cues) + "\n" if cues else "WEBVTT\n"
+
+
+def _ts(segundos: float) -> str:
+    h, resto = divmod(segundos, 3600)
+    m, s = divmod(resto, 60)
+    return f"{int(h):02d}:{int(m):02d}:{s:06.3f}"
 
 
 def comando_fatia(ffmpeg: str, arquivo: Path, t0: float, dur: float, saida: Path) -> list[str]:
@@ -186,6 +214,24 @@ class HandlerLeitor(_HandlerHttp):
             with _trava_cache:
                 limpar_cache(self.pasta_cache)
         self._servir_arquivo(alvo, "video/mp2t")
+
+    def _rota_thumbs(self, slug: str, resto: str, query_bruta: str) -> None:
+        """Rolo de quadros do Estúdio: os `.jpg` do próprio legado (um por bloco). Só lê."""
+        if slug not in self.ctx.slugs:
+            return self._erro(404, f"fonte {slug!r} não cadastrada")
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}\.vtt", resto):
+            data_iso = resto[:-4]
+            vtt = vtt_do_legado(self._segmentos(slug, data_iso), data_iso,
+                                self.ctx.config.agent.legado.fuso_lupa_horas, query_bruta)
+            return self._corpo(vtt.encode(), "text/vtt; charset=utf-8")
+        if m := ROTA_JPG_LEGADO.match(resto):
+            data_iso, chave = m.groups()
+            seg = next((s for s in self._segmentos(slug, data_iso) if chave_do_bloco(s.started_at) == chave), None)
+            jpg = Path(seg.path).with_suffix(".jpg") if seg else None
+            if jpg is None or not jpg.is_file():
+                return self._erro(404, "miniatura não encontrada")
+            return self._servir_arquivo(jpg, "image/jpeg")
+        return self._erro(404, "miniatura não encontrada")
 
     def _rota_health(self) -> None:
         problemas = list(self.ctx.config.validate_environment())

@@ -44,6 +44,7 @@ D:\Sistema\ftp\arquivos\<origem>\<AAAA-MM-DD>\<canal>\
 | `config.py` | `leitor.toml` (`[agent]`, `[paths]`, `[legado].raizes`, `[security]`, `[http]`, `[lupa]`) e `canais.yaml` (`CanalLegado`: `pasta` com `{data}`, `id_legado`) |
 | `indexador.py` | A cada 30 s lê a pasta de hoje e a de ontem de cada canal. Pega os blocos renomeados e parados há 30 s e os grava no catálogo. **Início = fim da escrita − duração** (ffprobe). Os pedaços do player são cortados nos quadros-chave (~6 s). Bloco que o legado apagou vira `purged` (o leitor nunca apaga nada). |
 | `http_leitor.py` | Servidor do núcleo (assinatura HMAC, CORS, `/v1/day`). A playlist do dia lista pedaços com **URL própria** (`/v1/fatia/...`), gerados **na hora** do MP4/MP3 (`ffmpeg -c copy -output_ts_offset`, ~75 ms), com cache curto (2 GB) |
+| Miniaturas (`http_leitor.py`) | O rolo de quadros do Estúdio usa os **`.jpg` do próprio legado**, um por bloco de 4 min. `/v1/thumbs/<canal>/<dia>.vtt` monta o WebVTT no formato do gravador (segundos desde a meia-noite, no fuso da Lupa) e `/v1/thumbs/<canal>/<dia>/legado/<bloco>.jpg` serve a imagem (só lendo). Não gasta processamento. Mais quadros por bloco, extraídos do MP4, ficam para depois, se fizer falta |
 | `descoberta.py` | A cada 5 min acha as pastas de canal com gravação hoje e o **link do stream** de cada uma, lido da linha de comando do ffmpeg do legado. Vai no heartbeat e aparece na Lupa como "Canais encontrados na máquina" |
 | `cli.py` | `lupa-leitor run` monta: `GerenteDeFontes` do núcleo (troca **um** canal sem mexer nos outros) com um indexador por canal, cortes de clipe, heartbeat (`agente: "lupa-leitor"`, versão própria, disco do legado, canais descobertos), config da Lupa (`/me/config`) validada pelas regras do leitor e o HTTP do leitor |
 
@@ -85,6 +86,7 @@ Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # o
 
 ## Limites
 
+- **Rolo de quadros:** um quadro a cada 4 min (o `.jpg` do legado). No zoom "4 min por quadro" cai certo; ao aproximar, o mesmo quadro se repete.
 - **Sem ao vivo:** atraso de até 4 min na TV e 10 min no rádio (o legado só fecha o bloco no fim).
 - **Precisão do corte:** igual ao intervalo de quadros-chave do legado. Assistir e saltar no Estúdio é exato; só o corte do clipe pode começar até um intervalo depois.
 - **Disco:** o leitor não ocupa o disco do legado. O cache de pedaços fica em `C:\lupa-leitor\dados` (teto de 2 GB).
