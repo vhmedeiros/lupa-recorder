@@ -61,7 +61,7 @@ def test_run_ignorar_relogio_passa_do_gate(monkeypatch, paths):
     agent, channels = paths
     chegou = []
     monkeypatch.setattr(cli, "checar_relogio", lambda: Checagem("relógio", Status.falha, "offset 9s"))
-    monkeypatch.setattr(cli, "_supervisionar_todas_as_fontes", lambda cfg: chegou.append(1) or 0)
+    monkeypatch.setattr(cli, "_supervisionar_todas_as_fontes", lambda cfg, caminho: chegou.append(1) or 0)
     monkeypatch.setattr(cli, "asyncio", type("A", (), {"run": staticmethod(lambda c: c)}))
 
     assert cli.main(["run", "--config", agent, "--channels", channels, "--ignorar-relogio"]) == 0

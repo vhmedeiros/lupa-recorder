@@ -88,6 +88,7 @@ def montar_payload(
     versao_ffmpeg: str = "",
     offset_ms: int | None = None,
     hoje: str | None = None,
+    estado_config: dict | None = None,
 ) -> dict:
     hoje = hoje or date.today().isoformat()
     fontes = []
@@ -110,6 +111,9 @@ def montar_payload(
                 "estado": estados.get(fonte.slug, ""),
                 "ultimo_segmento_em": _iso_com_fuso(ultimo),
                 "segmentos_hoje": n_hoje,
+                # config completa (0.3.0): a Lupa importa as fontes do YAML local para a tela
+                # de Gravadores, e mostra o que a máquina está usando de fato.
+                "config": fonte.model_dump(mode="json", exclude_none=True),
             }
         )
     paths = cfg.agent.paths
@@ -121,6 +125,7 @@ def montar_payload(
         "disco_sistema": _disco(paths.system_root),
         "disco_acervo": _disco(paths.data_root),
         "fontes": fontes,
+        **(estado_config or {"config_versao": None, "config_erro": ""}),
     }
 
 
@@ -147,6 +152,7 @@ async def executar_loop(
     *,
     enviar_fn=enviar,
     sleep=asyncio.sleep,
+    estado_config: Callable[[], dict] | None = None,
 ) -> None:
     lupa = cfg.agent.lupa
     if lupa is None:
@@ -157,7 +163,10 @@ async def executar_loop(
     while not stop_event.is_set():
         try:
             offset = await asyncio.to_thread(_offset_relogio_ms)
-            payload = montar_payload(cfg, conn, estados(), versao_ffmpeg=versao_ffmpeg, offset_ms=offset)
+            payload = montar_payload(
+                cfg, conn, estados(), versao_ffmpeg=versao_ffmpeg, offset_ms=offset,
+                estado_config=estado_config() if estado_config else None,
+            )
             await asyncio.to_thread(enviar_fn, lupa.url, lupa.recorder_key, payload)
             if falhas_seguidas:
                 logger.info("heartbeat: Lupa voltou a responder (após %d falha(s))", falhas_seguidas)

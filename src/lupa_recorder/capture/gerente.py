@@ -1,0 +1,159 @@
+"""Gerente de fontes: sobe, para e troca a configuração de UMA fonte sem tocar nas outras.
+
+Por que existe (pedido de 01/12/2026): a configuração passa a vir da Lupa (sync/config_remota.py)
+e "quando uma rádio cai e tenho que trocar o link, isso não pode afetar os outros canais". Antes,
+o `run` montava a lista de supervisores uma vez no boot — qualquer mudança exigia reiniciar o
+serviço inteiro (todas as fontes ~10 s sem gravar).
+
+Cada fonte tem o próprio `asyncio.Event` de parada; o `stop_event` global (SIGTERM) para todas.
+`aplicar(novas)` compara fonte a fonte (`SourceConfig` é comparável por valor):
+- nova → `recover` + sobe;
+- removida → para (o acervo dela continua no disco e expira pelo GC normalmente — o tier
+  dela fica no mapa do GC);
+- alterada → para e sobe de novo com a config nova;
+- igual → não é tocada.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from lupa_recorder.capture.supervisor import SourceSupervisor
+from lupa_recorder.catalog.recover import recuperar_orfaos
+from lupa_recorder.config import SourceConfig, SourceKind, Tier
+
+logger = logging.getLogger(__name__)
+
+PRAZO_PARADA_S = 30
+
+
+@dataclass
+class _Ativa:
+    fonte: SourceConfig
+    supervisor: SourceSupervisor
+    parar: asyncio.Event
+    tarefa: asyncio.Task
+
+
+@dataclass
+class Mudancas:
+    adicionadas: list[str] = field(default_factory=list)
+    removidas: list[str] = field(default_factory=list)
+    alteradas: list[str] = field(default_factory=list)
+
+    @property
+    def vazia(self) -> bool:
+        return not (self.adicionadas or self.removidas or self.alteradas)
+
+
+class GerenteDeFontes:
+    def __init__(
+        self,
+        data_root: Path,
+        catalog_conn: sqlite3.Connection,
+        system_root: Path,
+        live_root: Path | None,
+        *,
+        tier_por_fonte: dict[str, Tier],
+        slugs_tv: list[str],
+        criar_supervisor: Callable[..., SourceSupervisor] = SourceSupervisor,
+    ):
+        self.data_root = data_root
+        self.catalog_conn = catalog_conn
+        self.system_root = system_root
+        self.live_root = live_root
+        # Estruturas compartilhadas com os laços de GC e miniaturas: mutadas NO LUGAR, eles
+        # releem a cada ciclo.
+        self.tier_por_fonte = tier_por_fonte
+        self.slugs_tv = slugs_tv
+        self._criar = criar_supervisor
+        self._ativas: dict[str, _Ativa] = {}
+        self._lock = asyncio.Lock()
+
+    # ── leitura ──
+
+    def estados(self) -> dict[str, str]:
+        return {slug: str(a.supervisor.estado) for slug, a in self._ativas.items()}
+
+    @property
+    def fontes(self) -> list[SourceConfig]:
+        return [a.fonte for a in self._ativas.values()]
+
+    # ── ciclo de vida de uma fonte ──
+
+    def _subir(self, fonte: SourceConfig) -> None:
+        resultado = recuperar_orfaos(self.catalog_conn, self.data_root, fonte.slug)
+        if resultado.recuperados or resultado.descartados:
+            logger.info(
+                "%s: recover — %d recuperado(s), %d descartado(s)",
+                fonte.slug, len(resultado.recuperados), len(resultado.descartados),
+            )
+        sup = self._criar(
+            fonte,
+            self.data_root,
+            catalog_conn=self.catalog_conn,
+            system_root=self.system_root,
+            live_root=self.live_root,
+        )
+        parar = asyncio.Event()
+        tarefa = asyncio.create_task(sup.run_forever(parar), name=f"fonte:{fonte.slug}")
+        self._ativas[fonte.slug] = _Ativa(fonte, sup, parar, tarefa)
+        self.tier_por_fonte[fonte.slug] = fonte.tier
+        if fonte.kind == SourceKind.tv and fonte.slug not in self.slugs_tv:
+            self.slugs_tv.append(fonte.slug)
+        if fonte.kind != SourceKind.tv and fonte.slug in self.slugs_tv:
+            self.slugs_tv.remove(fonte.slug)
+        logger.info("iniciando %s (%s)", fonte.slug, fonte.protocol)
+
+    async def _parar(self, slug: str) -> None:
+        ativa = self._ativas.pop(slug, None)
+        if ativa is None:
+            return
+        ativa.parar.set()
+        try:
+            await asyncio.wait_for(ativa.tarefa, timeout=PRAZO_PARADA_S)
+        except TimeoutError:
+            logger.error("%s: não parou em %ds — cancelando", slug, PRAZO_PARADA_S)
+            ativa.tarefa.cancel()
+        except Exception:  # o supervisor já trata as próprias falhas; aqui só não pode vazar
+            logger.exception("%s: erro ao parar", slug)
+        if slug in self.slugs_tv:
+            self.slugs_tv.remove(slug)
+        # tier fica no mapa: o acervo da fonte removida expira pelo GC normalmente
+        logger.info("parado %s", slug)
+
+    # ── API ──
+
+    async def aplicar(self, novas: list[SourceConfig]) -> Mudancas:
+        """Leva as fontes ativas ao estado `novas`, mexendo só no que mudou."""
+        async with self._lock:
+            mudancas = Mudancas()
+            por_slug = {f.slug: f for f in novas}
+            for slug in list(self._ativas):
+                if slug not in por_slug:
+                    await self._parar(slug)
+                    mudancas.removidas.append(slug)
+            for slug, fonte in por_slug.items():
+                atual = self._ativas.get(slug)
+                if atual is None:
+                    self._subir(fonte)
+                    mudancas.adicionadas.append(slug)
+                elif atual.fonte != fonte:
+                    await self._parar(slug)
+                    self._subir(fonte)
+                    mudancas.alteradas.append(slug)
+            return mudancas
+
+    async def rodar(self, iniciais: list[SourceConfig], stop_event: asyncio.Event) -> None:
+        """Sobe as fontes iniciais e, no `stop_event` global, para todas."""
+        await self.aplicar(iniciais)
+        await stop_event.wait()
+        async with self._lock:
+            for slug in list(self._ativas):
+                self._ativas[slug].parar.set()
+            await asyncio.gather(*(self._parar(s) for s in list(self._ativas)))

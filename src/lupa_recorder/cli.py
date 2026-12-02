@@ -21,7 +21,7 @@ from lupa_recorder import __version__
 from lupa_recorder.bench import escrever as escrever_bench
 from lupa_recorder.bench import rodar_bench
 from lupa_recorder.capture.fatias import preencher_pendentes as preencher_fatias_pendentes
-from lupa_recorder.capture.supervisor import SourceSupervisor
+from lupa_recorder.capture.gerente import GerenteDeFontes
 from lupa_recorder.catalog.db import conectar
 from lupa_recorder.catalog.models import (
     Event,
@@ -50,6 +50,8 @@ from lupa_recorder.http.app import (
 from lupa_recorder.probe import ProbeError, ResultadoProbe, probe, resultado_para_json
 from lupa_recorder.retention.gc import executar_loop as executar_loop_gc
 from lupa_recorder.sync.clipes import executar_loop as executar_loop_cortes
+from lupa_recorder.sync.config_remota import EstadoConfig
+from lupa_recorder.sync.config_remota import executar_loop as executar_loop_config
 from lupa_recorder.sync.heartbeat import executar_loop as executar_loop_heartbeat
 from lupa_recorder.thumbs.manager import executar_loop as executar_loop_thumbs
 
@@ -304,7 +306,7 @@ def _comando_run(args: argparse.Namespace) -> int:
     if relogio.status != Status.ok:
         logging.warning("relógio: %s", relogio.detalhe)
 
-    return asyncio.run(_supervisionar_todas_as_fontes(cfg))
+    return asyncio.run(_supervisionar_todas_as_fontes(cfg, _resolver_caminho_config(args.channels)))
 
 
 def _comando_bench(args: argparse.Namespace) -> int:
@@ -333,7 +335,7 @@ def _comando_bench(args: argparse.Namespace) -> int:
     return 0
 
 
-async def _supervisionar_todas_as_fontes(cfg: Config) -> int:
+async def _supervisionar_todas_as_fontes(cfg: Config, caminho_channels: Path) -> int:
     data_root = cfg.agent.paths.data_root
     catalog_conn = conectar(cfg.agent.paths.system_root / NOME_ARQUIVO_CATALOGO)
     stop_event = asyncio.Event()
@@ -342,33 +344,21 @@ async def _supervisionar_todas_as_fontes(cfg: Config) -> int:
     for sinal in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sinal, stop_event.set)
 
-    # recover roda automaticamente no boot (plano §1.4) — antes do supervisor subir,
-    # nunca ao mesmo tempo (os dois mexendo no mesmo .part seria uma corrida).
-    for fonte in cfg.channels.sources:
-        resultado = recuperar_orfaos(catalog_conn, data_root, fonte.slug)
-        if resultado.recuperados or resultado.descartados:
-            print(
-                f"{fonte.slug}: recover — {len(resultado.recuperados)} recuperado(s), "
-                f"{len(resultado.descartados)} descartado(s)"
-            )
-
+    # Gerente de fontes (0.3.0): sobe/para/troca UMA fonte sem mexer nas outras — a config
+    # pode mudar com o agente rodando (sync/config_remota.py). O recover de cada fonte roda
+    # antes de ela subir, nunca ao mesmo tempo (plano §1.4).
     system_root = cfg.agent.paths.system_root
-    supervisores = [
-        SourceSupervisor(
-            fonte,
-            data_root,
-            catalog_conn=catalog_conn,
-            system_root=system_root,
-            live_root=_live_root_utilizavel(cfg.agent.paths.live_root),
-        )
-        for fonte in cfg.channels.sources
-    ]
-    for sup in supervisores:
-        print(f"iniciando {sup.source.slug} ({sup.source.protocol})")
-
-    tier_por_fonte = {fonte.slug: fonte.tier for fonte in cfg.channels.sources}
-    slugs_tv = [fonte.slug for fonte in cfg.channels.sources if fonte.kind == "tv"]
-    tarefas = [sup.run_forever(stop_event) for sup in supervisores]
+    tier_por_fonte: dict = {}
+    slugs_tv: list[str] = []
+    gerente = GerenteDeFontes(
+        data_root,
+        catalog_conn,
+        system_root,
+        _live_root_utilizavel(cfg.agent.paths.live_root),
+        tier_por_fonte=tier_por_fonte,
+        slugs_tv=slugs_tv,
+    )
+    tarefas = [gerente.rodar(list(cfg.channels.sources), stop_event)]
     tarefas.append(
         executar_loop_gc(
             catalog_conn,
@@ -379,8 +369,7 @@ async def _supervisionar_todas_as_fontes(cfg: Config) -> int:
             watermark_low=cfg.agent.retention.watermark_low_data,
         )
     )
-    if slugs_tv:
-        tarefas.append(executar_loop_thumbs(system_root, slugs_tv, stop_event))
+    tarefas.append(executar_loop_thumbs(system_root, slugs_tv, stop_event))
 
     # Índice de fatias dos segmentos gravados antes da 0.2.3 (playlist em pedaços de ~6 s).
     tarefas.append(
@@ -389,16 +378,18 @@ async def _supervisionar_todas_as_fontes(cfg: Config) -> int:
         )
     )
 
-    # Heartbeat e cortes de clipe pedidos no Estúdio (MVP 20/12) — só com [lupa] no agent.toml.
+    # Heartbeat, cortes de clipe e config vinda da Lupa — só com [lupa] no agent.toml.
     if cfg.agent.lupa is not None:
+        estado_config = EstadoConfig()
         tarefas.append(executar_loop_cortes(cfg, catalog_conn, stop_event))
         tarefas.append(
             executar_loop_heartbeat(
-                cfg,
-                catalog_conn,
-                lambda: {sup.source.slug: str(sup.estado) for sup in supervisores},
-                stop_event,
+                cfg, catalog_conn, gerente.estados, stop_event,
+                estado_config=estado_config.para_heartbeat,
             )
+        )
+        tarefas.append(
+            executar_loop_config(cfg, gerente, caminho_channels, estado_config, stop_event)
         )
 
     # HTTP local (sub-etapa 1.7) — servidores síncronos em threads próprias, isolados do
