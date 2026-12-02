@@ -115,3 +115,22 @@ async def test_nao_gerenciada_nao_mexe_em_nada(tmp_path, monkeypatch):
         cfg, g, Path(tmp_path / "c.yaml"), estado, buscar_fn=lambda *a: (200, {"gerenciada": False, "versao": 5})
     )
     assert estado.versao_aplicada is None
+
+
+async def test_sem_permissao_no_yaml_nao_aplica_e_reporta(tmp_path, monkeypatch):
+    g, _, _ = _gerente(tmp_path, monkeypatch)
+    await g.aplicar([_fonte(1, "radio-a")])
+    cfg = type("Cfg", (), {})()
+    cfg.agent = type("A", (), {"lupa": type("L", (), {"url": "https://lupa", "recorder_key": "k"})()})()
+    cfg.channels = ChannelsConfig(sources=g.fontes)
+    estado = EstadoConfig(versao_aplicada=1)
+
+    def negar(*a, **k):
+        raise PermissionError("Permission denied")
+
+    monkeypatch.setattr(config_remota, "gravar_yaml", negar)
+    nova = {"gerenciada": True, "versao": 2, "fontes": [
+        {"id": 1, "slug": "radio-a", "kind": "radio", "protocol": "http", "url": "http://x/b"}]}
+    assert not await config_remota.sincronizar_uma_vez(cfg, g, tmp_path / "c.yaml", estado, buscar_fn=lambda *a: (200, nova))
+    assert "não consegui gravar" in estado.erro and estado.versao_aplicada == 1
+    assert g.fontes[0].url == "http://x/a"  # nada aplicado

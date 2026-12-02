@@ -104,7 +104,12 @@ async def sincronizar_uma_vez(cfg: Config, gerente, caminho: Path, estado: Estad
         logger.error("config da Lupa v%s inválida — nada aplicado: %s", versao, estado.erro)
         return False
 
-    gravar_yaml(caminho, novo)
+    try:
+        gravar_yaml(caminho, novo)
+    except OSError as exc:  # permissão/disco: sem o arquivo, um reboot voltaria à config velha
+        estado.erro = f"não consegui gravar {caminho}: {exc}"
+        logger.error("config da Lupa v%s não aplicada — %s", versao, estado.erro)
+        return False
     mudancas = await gerente.aplicar(novo.sources)
     cfg.channels = novo  # heartbeat, cortes e HTTP local leem daqui
     estado.versao_aplicada = versao
