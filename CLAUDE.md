@@ -16,6 +16,14 @@ o documento-mestre da gravação de TV/rádio (01/12/2026): este agente, o Estú
 Gravadores numa leitura só — arquitetura, fluxo ponta a ponta, roteiros de operação, diagnóstico,
 decisões e histórico de versões. O resumo deste repo está logo abaixo.
 
+## Dois produtos neste repo
+
+- **`lupa-recorder`** (`src/lupa_recorder/`): o gravador (Linux), mapa abaixo.
+- **`lupa-leitor`** (`src/lupa_leitor/`): o leitor do acervo do legado SMI (Windows), **produto
+  próprio** que importa o núcleo do gravador. Ver [`docs/leitor.md`](docs/leitor.md). Mudou o núcleo
+  (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
+  Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
+
 ## Mapa do código (0.3.0)
 
 | Módulo | Papel |
