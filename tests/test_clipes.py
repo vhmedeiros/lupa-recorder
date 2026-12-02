@@ -64,16 +64,31 @@ def test_trecho_apagado_recusa():
 def test_comando_por_tipo_de_midia():
     t = escolher_trecho(SEGS, _t("14:01:00"), _t("14:02:00"), nominal_s=240)
     tv = comando_corte("ffmpeg", Path("l.txt"), Path("o.mp4"), t, kind="tv", formato_audio="aac")
-    assert tv[tv.index("-ss") + 1] == "60.000" and tv[tv.index("-t") + 1] == "60.000"
-    assert tv.index("-ss") < tv.index("-i")  # -ss antes da entrada: começa no quadro-chave anterior
+    assert tv[tv.index("-t") + 1] == "60.000"
+    assert "-ss" not in tv  # o começo vai no `inpoint` da lista (com -ss + concat, sobrava o segmento todo)
     assert "copy" in tv and "+faststart" in tv and tv[-2] == "mp4"
     mp3 = comando_corte("ffmpeg", Path("l.txt"), Path("o.mp3"), t, kind="radio", formato_audio="mp3")
     assert mp3[-2] == "mp3" and "0:v:0" not in mp3
     assert (extensao("tv", "aac"), extensao("radio", "mp3"), extensao("radio", "aac")) == ("mp4", "mp3", "m4a")
 
 
+def test_lista_leva_inpoint_somado_ao_relogio_do_arquivo():
+    """Achado de campo 01/12/2026: clipe de 2min43s com 104 MB (levava o segmento inteiro)."""
+    t = escolher_trecho(SEGS, _t("14:01:00"), _t("14:05:30"), nominal_s=240)  # cruza a virada
+    lista = clipes.conteudo_lista(t, inicio_relogio_s=1.4)
+    assert lista == (
+        "file '/acervo/tv-band/2026-12-01/140000.ts'\n"
+        "inpoint 61.400\n"
+        "file '/acervo/tv-band/2026-12-01/140400.ts'\n"
+    )
+    # trecho começando junto com o segmento: sem inpoint
+    t0 = escolher_trecho(SEGS, _t("14:00:00"), _t("14:01:00"), nominal_s=240)
+    assert "inpoint" not in clipes.conteudo_lista(t0, 1.4)
+
+
 def test_cortar_e_enviar_sobe_clipe_e_capa(tmp_path, monkeypatch):
     monkeypatch.setattr(clipes, "localizar", lambda nome: f"/usr/bin/{nome}")
+    monkeypatch.setattr(clipes, "inicio_do_relogio", lambda _f, _a: 1.4)
     monkeypatch.setattr(clipes, "obter_duracao_ms_via_ffprobe", lambda _p: 60_000)
     fonte = SourceConfig(id=1, slug="tv-band", kind="tv", protocol="hls", url="http://x")
     t = escolher_trecho(SEGS, _t("14:01:00"), _t("14:02:00"), nominal_s=240)
@@ -94,7 +109,7 @@ def test_cortar_e_enviar_sobe_clipe_e_capa(tmp_path, monkeypatch):
     assert enviados == [("https://r2/v", "clipe.mp4", "video/mp4"), ("https://r2/c", "capa.jpg", "image/jpeg")]
     assert resultado == {"video_key": "recordings/clips/2026/12/7.mp4", "capa_key": "recordings/clips/2026/12/7-capa.jpg",
                          "bytes": 10, "duracao_ms": 60_000}
-    assert "file '/acervo/tv-band/2026-12-01/140000.ts'" in (tmp_path / "lista.txt").read_text()
+    assert (tmp_path / "lista.txt").read_text() == "file '/acervo/tv-band/2026-12-01/140000.ts'\ninpoint 61.400\n"
 
 
 def _cfg(ambiente):
