@@ -89,6 +89,7 @@ def montar_payload(
     offset_ms: int | None = None,
     hoje: str | None = None,
     estado_config: dict | None = None,
+    extras: dict | None = None,
 ) -> dict:
     hoje = hoje or date.today().isoformat()
     fontes = []
@@ -126,6 +127,9 @@ def montar_payload(
         "disco_acervo": _disco(paths.data_root),
         "fontes": fontes,
         **(estado_config or {"config_versao": None, "config_erro": ""}),
+        "agente": "lupa-recorder",
+        # o Lupa Leitor sobrescreve: agente/agent_version próprios, disco do legado, descobertos
+        **(extras or {}),
     }
 
 
@@ -153,6 +157,7 @@ async def executar_loop(
     enviar_fn=enviar,
     sleep=asyncio.sleep,
     estado_config: Callable[[], dict] | None = None,
+    extras: Callable[[], dict] | None = None,
 ) -> None:
     lupa = cfg.agent.lupa
     if lupa is None:
@@ -166,6 +171,7 @@ async def executar_loop(
             payload = montar_payload(
                 cfg, conn, estados(), versao_ffmpeg=versao_ffmpeg, offset_ms=offset,
                 estado_config=estado_config() if estado_config else None,
+                extras=extras() if extras else None,
             )
             await asyncio.to_thread(enviar_fn, lupa.url, lupa.recorder_key, payload)
             if falhas_seguidas:

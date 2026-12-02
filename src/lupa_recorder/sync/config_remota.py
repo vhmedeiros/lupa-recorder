@@ -88,7 +88,8 @@ def gravar_yaml(caminho: Path, channels: ChannelsConfig) -> None:
     os.replace(temporario, caminho)
 
 
-async def sincronizar_uma_vez(cfg: Config, gerente, caminho: Path, estado: EstadoConfig, *, buscar_fn=buscar) -> bool:
+async def sincronizar_uma_vez(cfg: Config, gerente, caminho: Path, estado: EstadoConfig, *, buscar_fn=buscar,
+                              modelo=ChannelsConfig) -> bool:
     """Um ciclo. Devolve True se aplicou uma configuração nova."""
     lupa = cfg.agent.lupa
     status, corpo = await asyncio.to_thread(buscar_fn, lupa.url, lupa.recorder_key, estado.versao_aplicada)
@@ -98,7 +99,7 @@ async def sincronizar_uma_vez(cfg: Config, gerente, caminho: Path, estado: Estad
     if versao == estado.versao_aplicada:
         return False
     try:
-        novo = ChannelsConfig(sources=corpo.get("fontes", []))
+        novo = modelo(sources=corpo.get("fontes", []))
     except ValidationError as exc:
         estado.erro = mensagem_de_erro(exc)
         logger.error("config da Lupa v%s inválida — nada aplicado: %s", versao, estado.erro)
@@ -123,10 +124,10 @@ async def sincronizar_uma_vez(cfg: Config, gerente, caminho: Path, estado: Estad
 
 
 async def executar_loop(cfg: Config, gerente, caminho: Path, estado: EstadoConfig, stop_event: asyncio.Event,
-                        *, buscar_fn=buscar, intervalo_s: float = INTERVALO_S) -> None:
+                        *, buscar_fn=buscar, intervalo_s: float = INTERVALO_S, modelo=ChannelsConfig) -> None:
     while not stop_event.is_set():
         try:
-            await sincronizar_uma_vez(cfg, gerente, caminho, estado, buscar_fn=buscar_fn)
+            await sincronizar_uma_vez(cfg, gerente, caminho, estado, buscar_fn=buscar_fn, modelo=modelo)
         except Exception:  # rede, disco, o que for: a captura nunca cai por causa disto
             logger.exception("config da Lupa: falha neste ciclo (tenta de novo em %ss)", intervalo_s)
         try:

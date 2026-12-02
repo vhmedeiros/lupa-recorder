@@ -25,6 +25,8 @@ dependencies = [
 
 [project.scripts]
 lupa-recorder = "lupa_recorder.cli:main"
+# Lupa Leitor: produto próprio (lê o legado SMI nos gravadores Windows) — ver docs/leitor.md
+lupa-leitor = "lupa_leitor.cli:main"
 
 [dependency-groups]
 dev = [
@@ -38,4 +40,4 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/lupa_recorder"]
+packages = ["src/lupa_recorder", "src/lupa_leitor"]

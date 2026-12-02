@@ -33,3 +33,32 @@ jobs:
         run: |
           bash -n packaging/bootstrap.sh
           bash -n packaging/install-release.sh
+
+  # Lupa Leitor (produto próprio, roda nos gravadores Windows do legado SMI): os testes dele
+  # rodam também em Windows — o núcleo comum que ele importa precisa funcionar lá.
+  leitor-windows:
+    runs-on: windows-2022
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.10"
+          enable-cache: true
+
+      - name: Instalar dependências (uv)
+        run: uv sync --locked
+
+      - name: Pytest do Lupa Leitor
+        run: uv run pytest -q tests/leitor
+
+      - name: lupa-leitor --version
+        run: uv run lupa-leitor --version
+
+      - name: Instalador Windows (sintaxe PowerShell)
+        shell: pwsh
+        run: |
+          $e = $null; $t = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\packaging\windows\install.ps1", [ref]$t, [ref]$e) | Out-Null
+          if ($e) { $e | ForEach-Object { Write-Error "linha $($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }

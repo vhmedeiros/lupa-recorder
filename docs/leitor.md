@@ -1,0 +1,104 @@
+# Lupa Leitor (`lupa-leitor`)
+
+> Produto **próprio**, separado do `lupa-recorder` (decisão de 01/12/2026). Mora neste repositório
+> só para reaproveitar o núcleo já testado (catálogo, player, corte de clipe, conversa com a Lupa).
+> Visão de conjunto de toda a gravação de TV/rádio: `Lupa/docs/gravacao-tv-radio/sistema-hoje.md`.
+
+## O que é
+
+Os gravadores **Windows** espalhados pelo Brasil rodam o sistema **legado SMI**
+(`ConversionWebApp`, `RecorderMonitor`, `LimparArquivo`), que já grava TV e rádio 24h. O Lupa
+Leitor roda nessas máquinas e **só lê** o que o legado grava. Com isso, a Lupa ganha:
+- o **Estúdio** assistindo o dia de cada canal;
+- **clipes cortados na própria máquina**;
+- heartbeat, alertas e configuração pela tela **Gravadores**.
+
+**O legado continua funcionando em paralelo:** nada dele é alterado, movido ou apagado. Mais tarde,
+essas máquinas viram gravadoras da Lupa (`lupa-recorder`) e o legado sai.
+
+| | Gravador (`lupa-recorder`) | **Leitor (`lupa-leitor`)** |
+|---|---|---|
+| Faz | Grava com ffmpeg próprio | Só lê as pastas do legado |
+| Sistema | Debian (systemd) | Windows (serviço `LupaLeitor`) |
+| Comando | `lupa-recorder run` | `lupa-leitor run` |
+| Pasta e config | `/var/lib/lupa-recorder/agent.toml` + `channels.yaml` | `C:\lupa-leitor\leitor.toml` + `canais.yaml` |
+| Canais | hls, http, youtube, rtsp, v4l2 | só `pasta_legado` (recusa os outros) |
+| Ao vivo | Sim | Não: o mais recente é o último bloco fechado |
+
+## Como o legado grava (o que o leitor lê)
+
+```
+D:\Sistema\ftp\arquivos\<origem>\<AAAA-MM-DD>\<canal>\
+    stream-133-953792.mp4      ← o ffmpeg do legado escrevendo (ignorado)
+    21.40.00-21.44.00.mp4      ← bloco fechado e renomeado (início-fim, arredondado ao minuto)
+    21.40.00-21.44.00.jpg      ← miniatura do legado (ignorada)
+```
+- **`<origem>`:** `stream` ou o IP do encoder.
+- **`<canal>`:** o nome (ex.: `Band`) ou o **id do veículo no banco do legado** (ex.: `45195`).
+- **Blocos:** TV em MP4 de 4 min; rádio em MP3 de 10 min.
+
+## Como funciona
+
+| Módulo | Papel |
+|---|---|
+| `config.py` | `leitor.toml` (`[agent]`, `[paths]`, `[legado].raizes`, `[security]`, `[http]`, `[lupa]`) e `canais.yaml` (`CanalLegado`: `pasta` com `{data}`, `id_legado`) |
+| `indexador.py` | A cada 30 s lê a pasta de hoje e a de ontem de cada canal. Pega os blocos renomeados e parados há 30 s e os grava no catálogo. **Início = fim da escrita − duração** (ffprobe). Os pedaços do player são cortados nos quadros-chave (~6 s). Bloco que o legado apagou vira `purged` (o leitor nunca apaga nada). |
+| `http_leitor.py` | Servidor do núcleo (assinatura HMAC, CORS, `/v1/day`). A playlist do dia lista pedaços com **URL própria** (`/v1/fatia/...`), gerados **na hora** do MP4/MP3 (`ffmpeg -c copy -output_ts_offset`, ~75 ms), com cache curto (2 GB) |
+| `descoberta.py` | A cada 5 min acha as pastas de canal com gravação hoje e o **link do stream** de cada uma, lido da linha de comando do ffmpeg do legado. Vai no heartbeat e aparece na Lupa como "Canais encontrados na máquina" |
+| `cli.py` | `lupa-leitor run` monta: `GerenteDeFontes` do núcleo (troca **um** canal sem mexer nos outros) com um indexador por canal, cortes de clipe, heartbeat (`agente: "lupa-leitor"`, versão própria, disco do legado, canais descobertos), config da Lupa (`/me/config`) validada pelas regras do leitor e o HTTP do leitor |
+
+Os **clipes** usam o mesmo código do gravador (`sync/clipes.py`): `concat` + `inpoint` sobre os
+MP4/MP3 originais, sem recodificar. O buraco tolerado é de 10 s, o que cobre os 6–8 s entre blocos de
+algumas TVs do legado. TV sai em MP4 com capa, rádio em MP3.
+
+## Instalar ou atualizar (na máquina Windows)
+
+1. Copie a pasta do repositório `lupa-recorder` para a máquina (RustDesk) e abra o **PowerShell como administrador** dentro dela.
+2. Rode:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\packaging\windows\install.ps1
+   ```
+   O instalador:
+   - baixa **uv 0.13.10**, **ffmpeg 7.1.1** e **WinSW 2.12.0** em versão fixa, conferindo o SHA-256;
+   - instala o Python 3.11.18 e o lupa-leitor em `C:\lupa-leitor\releases\<versão>`;
+   - cria `leitor.toml` (com um segredo novo, mostrado no fim) e `canais.yaml`;
+   - registra o serviço **LupaLeitor**, que reinicia sozinho se cair;
+   - libera a porta 8383 no firewall **só** para a Tailscale.
+3. Instale a **Tailscale para Windows** e entre na rede da Lupa.
+4. Na Lupa:
+   1. **Gravadores → Novo gravador**, com tipo **Leitor (legado SMI)**. Cole o segredo mostrado pelo instalador em "Segredo do vídeo".
+   2. Copie a chave para a seção `[lupa]` do `C:\lupa-leitor\leitor.toml`.
+   3. Na máquina: `Restart-Service LupaLeitor`.
+   4. Acrescente a rota `/rec/<slug>/` no Caddy da VM1 (`docs/deploy.md` da Lupa).
+5. Quando a máquina aparecer online: **Gerenciar pela Lupa** → em **"Canais encontrados na máquina"**, clique em **Adicionar** e escolha o veículo.
+
+**Atualizar:** copie a versão nova do repositório e rode o mesmo `install.ps1`. Os dados e a configuração ficam.
+
+## Operar
+
+```powershell
+Get-Service LupaLeitor                     # estado do serviço
+Restart-Service LupaLeitor                 # depois de mudar o leitor.toml
+Get-Content C:\lupa-leitor\logs\LupaLeitor.out.log -Tail 50
+& C:\lupa-leitor\current\Scripts\lupa-leitor.exe descobrir --config C:\lupa-leitor\leitor.toml
+```
+
+## Limites
+
+- **Sem ao vivo:** atraso de até 4 min na TV e 10 min no rádio (o legado só fecha o bloco no fim).
+- **Precisão do corte:** igual ao intervalo de quadros-chave do legado. Assistir e saltar no Estúdio é exato; só o corte do clipe pode começar até um intervalo depois.
+- **Disco:** o leitor não ocupa o disco do legado. O cache de pedaços fica em `C:\lupa-leitor\dados` (teto de 2 GB).
+- **Serviço como conta de sistema (LocalSystem):** é o que permite ler a linha de comando do ffmpeg do legado e as pastas dele. O leitor só lê.
+
+## Validação (01/12/2026)
+
+- **Prova do player**, com hls.js 1.7.4 (o do Estúdio), em WebKit e Firefox, sobre arquivos no formato do legado:
+  - salto no segundo exato, mesmo com quadro-chave a cada 10 s;
+  - virada entre pedaços e entre blocos sem travar;
+  - MP3 também funciona.
+- **Leitor real em container**, contra uma pasta que imita o legado:
+  - descobriu os canais e indexou os blocos, ignorando o arquivo em gravação;
+  - tocou no navegador;
+  - clipe de TV de 70 s cruzando dois blocos saiu com **70,0 s**, na mesma taxa da gravação; MP3 de 45 s saiu com 45,0 s.
+- **CI:** testes do leitor também em Windows.
+- **Pendente:** campo na BOV06 (TV) e na SPO08 (rádio).

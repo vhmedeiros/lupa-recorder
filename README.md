@@ -23,6 +23,11 @@ máquinas com ciclo de release próprio, precisa ser leve).
 > [`Lupa/docs/gravacao-tv-radio/sistema-hoje.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/sistema-hoje.md)
 > — arquitetura, fluxo ponta a ponta, roteiros de operação, diagnóstico e histórico de versões.
 > O mapa dos módulos deste repo está no [`CLAUDE.md`](CLAUDE.md).
+>
+> ### 🪟 Lupa Leitor (`lupa-leitor`) — produto próprio neste repo
+>
+> Para os gravadores **Windows** do sistema legado SMI: **só lê** o que o legado grava e entrega à
+> Lupa (Estúdio, clipes, heartbeat), sem alterar nada dele. Ver [`docs/leitor.md`](docs/leitor.md).
 
 ## Status
 
