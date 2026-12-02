@@ -18,6 +18,12 @@ máquinas com ciclo de release próprio, precisa ser leve).
 > (decisões e riscos em aberto) e `comandos.md` (cheatsheet de campo da Fase 0). Este README trata
 > só de instalação e operação deste repo — não duplica o plano.
 
+> ### 🗺️ Como tudo funciona hoje (gravador + Estúdio + tela Gravadores)
+>
+> [`Lupa/docs/gravacao-tv-radio/sistema-hoje.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/sistema-hoje.md)
+> — arquitetura, fluxo ponta a ponta, roteiros de operação, diagnóstico e histórico de versões.
+> O mapa dos módulos deste repo está no [`CLAUDE.md`](CLAUDE.md).
+
 ## Status
 
 🟡 Fase 1 em fechamento — **código de todas as sub-etapas de rede pronto** (0, 1.1, 1.2, 1.4, 1.5,
