@@ -9,6 +9,46 @@ Guia rápido para o Claude Code neste repositório.
 Django, sem Postgres — deliberadamente separado e leve, porque roda em dezenas de máquinas
 espalhadas pelo Brasil, com ciclo de release próprio.
 
+## Como o sistema funciona hoje — comece por aqui
+
+[`Lupa/docs/gravacao-tv-radio/sistema-hoje.md`](../Lupa/docs/gravacao-tv-radio/sistema-hoje.md) é
+o documento-mestre da gravação de TV/rádio (01/12/2026): este agente, o Estúdio e a tela
+Gravadores numa leitura só — arquitetura, fluxo ponta a ponta, roteiros de operação, diagnóstico,
+decisões e histórico de versões. O resumo deste repo está logo abaixo.
+
+## Mapa do código (0.3.0)
+
+| Módulo | Papel |
+|---|---|
+| `cli.py` | `run`, `doctor`, `status`, `bench`, `probe`, `recover`… O `run` monta o gerente de canais, GC, miniaturas, fatias, HTTP local e os laços de conversa com a Lupa |
+| `config.py` | `agent.toml` + `channels.yaml` (pydantic). `SourceConfig` concentra as regras de um canal — a tela Gravadores da Lupa (`apps/recorders/forms.py`) **espelha** essas regras: mudou aqui, mude lá |
+| `capture/supervisor.py` | Laço de UM canal: resolve o link, sobe o ffmpeg, vigia (watchdog, backoff, flapping), reinicia |
+| `capture/strategies/*.py` | O comando ffmpeg por origem: `hls`, `http_progressive`, `rtsp`, `youtube` (yt-dlp + deno), `v4l2` (placa HDMI, x264) |
+| `capture/gerente.py` | `GerenteDeFontes`: sobe/para/troca **um** canal sem tocar nos outros (`aplicar(novas)`) |
+| `capture/fatias.py` | Índice de quadros-chave → playlist em pedaços de ~6 s (`#EXT-X-BYTERANGE`) |
+| `catalog/*` | SQLite dos blocos (`db`, `models`), `recover` de `.part` órfão |
+| `retention/gc.py` | Limpeza por prazo (tier) e por pressão de disco |
+| `thumbs/*` | Miniaturas (sprites + VTT) dos canais de TV |
+| `http/*` | Servidor local `:8383` (127.0.0.1 + Tailscale): playlist do dia, blocos, resumo do dia, miniaturas, ao vivo; `auth.py` = assinatura HMAC (escopo `v1\n{fonte}\n{dia}\n{expira}`) |
+| `resolve/*` | Como obter o link: `static`, `ytdlp`, `http_refresh` |
+| `sync/heartbeat.py` | `POST /api/recorders/me/heartbeat` a cada 60 s (versões, discos, relógio, estado + config de cada canal, versão de config aplicada/erro) |
+| `sync/config_remota.py` | `GET /api/recorders/me/config?desde=` a cada 30 s → valida, regrava o `channels.yaml` (anterior em `.anterior`), aplica a diferença |
+| `sync/clipes.py` | Cortes pedidos no Estúdio: `clip-jobs/next` a cada 5 s → escolhe os blocos, corta (`-c copy`, início no `inpoint`), capa, presign, envia (R2 ou VM1), `result`/`fail` |
+| `health/checks.py`, `bench.py`, `probe.py`, `ferramentas.py` | `doctor`, medição de capacidade, teste de fonte, localizar binários (ffmpeg, yt-dlp, deno) |
+
+**A Lupa nunca chama o gravador** (exceto o vídeo do Estúdio, que chega pelo repasse `/rec/<slug>/`
+do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados daqui, com a
+`recorder_key` da seção `[lupa]`. Sem `[lupa]`, o agente grava normalmente e só não conversa.
+
+**Armadilhas já pagas (não repita):**
+- Corte com `concat` + `-c copy`: o início vai no `inpoint` da lista (somado ao `start_time` do
+  `.ts`, ~1,4 s), **nunca** em `-ss` — com `-ss` o MP4 levava o bloco inteiro (0.2.5).
+- Placa v4l2: x264 precisa de `format=yuv420p` (senão sai High 4:2:2, que navegador não toca);
+  quadro-chave a cada 2 s (corte preciso).
+- HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
+- Listas compartilhadas com o GC/miniaturas são mutadas **no lugar** pelo gerente (os laços
+  releem a cada ciclo) — não troque por cópias.
+
 ## Onde está o plano — leia antes de codar
 
 **O planejamento completo desta feature mora no monorepo `Lupa`, não aqui:**
