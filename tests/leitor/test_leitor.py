@@ -192,3 +192,26 @@ def test_hoje_primeiro_mais_novo_primeiro_e_cancelavel(tmp_path):
 
     n = ciclo(conn, canal, medir_fn=medir, cancelado=lambda: len(medidos) >= 1)
     assert n == 1 and medidos == ["14.08.00-14.12.00.mp4"]  # parou no meio do lote
+
+
+@pytest.mark.skipif(os.name == "nt", reason="time.tzset só existe em Unix")
+def test_dia_e_o_da_lupa_mesmo_com_a_maquina_em_outro_fuso(tmp_path, monkeypatch):
+    """Achado de campo 02/12/2026: BOV06 em Boa Vista (UTC−4) × Lupa em Brasília (UTC−3). Às 23:30
+    da máquina já é 00:30 do dia seguinte na Lupa."""
+    from lupa_leitor.http_leitor import chave_do_bloco, segmentos_do_dia_da_lupa
+    from lupa_recorder.catalog.models import Segment, inserir_segmento
+
+    monkeypatch.setenv("TZ", "America/Boa_Vista")
+    time.tzset()
+    try:
+        conn = conectar(tmp_path / "cat.sqlite3")
+        for inicio in ("2026-12-01T22:30:00", "2026-12-01T23:30:00", "2026-12-02T08:00:00"):
+            inserir_segmento(conn, Segment(source_slug="band", path=f"/x/{inicio}.mp4", started_at=inicio, bytes=1, duration_ms=240000))
+        dia_01 = [s.started_at for s in segmentos_do_dia_da_lupa(conn, "band", "2026-12-01", -3)]
+        dia_02 = [s.started_at for s in segmentos_do_dia_da_lupa(conn, "band", "2026-12-02", -3)]
+        assert dia_01 == ["2026-12-01T22:30:00"]  # 23:30 em Brasília
+        assert dia_02 == ["2026-12-01T23:30:00", "2026-12-02T08:00:00"]  # 00:30 e 09:00 em Brasília
+        assert chave_do_bloco("2026-12-01T23:30:00") == "20261201233000"
+    finally:
+        monkeypatch.delenv("TZ")
+        time.tzset()

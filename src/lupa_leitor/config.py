@@ -50,6 +50,10 @@ class PastasLeitor(BaseModel):
 
 class Legado(BaseModel):
     raizes: list[Path] = Field(default_factory=list, description="Vazio = ?:\\Sistema\\ftp\\arquivos em todos os discos")
+    # O "dia" que o Estúdio pede é o dia da LUPA (Brasília, UTC−3, sem horário de verão desde 2019).
+    # A máquina pode estar noutro fuso (BOV06, Boa Vista: UTC−4). Offset fixo de propósito: o
+    # Windows não traz a base de fusos (zoneinfo), e o Brasil não muda mais de horário.
+    fuso_lupa_horas: int = Field(default=-3, ge=-12, le=14)
 
     def raizes_efetivas(self) -> list[Path]:
         if self.raizes:

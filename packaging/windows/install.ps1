@@ -191,11 +191,14 @@ if (-not (Get-NetFirewallRule -DisplayName $regra -ErrorAction SilentlyContinue)
 Write-Host "  regra '$regra' ativa"
 
 Passo 'Pronto'
-if (-not (Get-Command tailscale -ErrorAction SilentlyContinue)) {
+# a Tailscale para Windows instala o comando em Program Files, que nem sempre esta no PATH da sessao
+$tailscale = (Get-Command tailscale -ErrorAction SilentlyContinue).Source
+if (-not $tailscale) { $tailscale = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe' }
+if (-not (Test-Path $tailscale)) {
     Write-Host '  ATENCAO: Tailscale nao encontrada. Instale a Tailscale para Windows e entre na rede da Lupa' -ForegroundColor Yellow
     Write-Host '  (sem ela o Estudio nao consegue tocar o video desta maquina).' -ForegroundColor Yellow
 } else {
-    Write-Host "  IP na Tailscale: $(tailscale ip -4)"
+    Write-Host "  IP na Tailscale: $(& $tailscale ip -4)"
 }
 if ($segredoNovo) {
     Write-Host "`n  Segredo do video (cole na Lupa, no cadastro deste gravador):" -ForegroundColor Green
