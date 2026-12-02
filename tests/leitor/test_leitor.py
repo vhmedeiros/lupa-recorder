@@ -1,0 +1,160 @@
+"""Lupa Leitor — config, indexador do legado, pedaços do player, descoberta e separação do gravador."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from lupa_leitor.config import CanaisConfig, CanalLegado, ConfigLeitor
+from lupa_leitor.descoberta import descobrir, links_do_legado
+from lupa_leitor.http_leitor import comando_fatia, cortes_do_segmento
+from lupa_leitor.indexador import Medida, agrupar_cortes, blocos_prontos, ciclo, reconciliar
+from lupa_recorder.catalog.db import conectar
+from lupa_recorder.catalog.models import SegmentState, listar_segmentos_do_dia
+from lupa_recorder.config import ChannelsConfig
+from lupa_recorder.http.playlist import EntradaSegmento, montar_playlist
+
+
+def _canal(tmp_path, slug="tv-band", kind="tv"):
+    return CanalLegado(id=1, slug=slug, kind=kind, pasta=str(tmp_path / "stream" / "{data}" / "Band"))
+
+
+def _bloco(pasta: Path, nome: str, idade_s: float, tamanho=1000):
+    pasta.mkdir(parents=True, exist_ok=True)
+    f = pasta / nome
+    f.write_bytes(b"x" * tamanho)
+    t = time.time() - idade_s
+    os.utime(f, (t, t))
+    return f
+
+
+# ── separação gravador × leitor ──────────────────────────────────────────────
+
+def test_leitor_recusa_origem_de_gravacao():
+    with pytest.raises(ValidationError, match="só lê pastas do legado"):
+        CanalLegado(id=1, slug="x", kind="radio", protocol="hls", pasta="a{data}")
+
+
+def test_gravador_recusa_pasta_do_legado():
+    with pytest.raises(ValidationError):
+        ChannelsConfig(sources=[{"id": 1, "slug": "x", "kind": "tv", "protocol": "pasta_legado", "pasta": "a{data}"}])
+
+
+def test_pasta_precisa_de_data_e_nominal_por_tipo(tmp_path):
+    with pytest.raises(ValidationError, match="data"):
+        CanalLegado(id=1, slug="x", kind="tv", pasta=r"D:\sem\dia")
+    assert _canal(tmp_path).segment_seconds == 240
+    assert _canal(tmp_path, "radio-x", "radio").segment_seconds == 600
+
+
+def test_ids_e_slugs_unicos():
+    with pytest.raises(ValidationError, match="duplicados"):
+        CanaisConfig(sources=[{"id": 1, "slug": "a", "kind": "tv", "pasta": "x{data}"},
+                              {"id": 1, "slug": "b", "kind": "tv", "pasta": "y{data}"}])
+
+
+def test_carrega_leitor_toml_e_canais(tmp_path):
+    (tmp_path / "leitor.toml").write_text(
+        '[agent]\nname = "leitor-bov06"\n[security]\nhmac_secret = "segredo-de-teste-123456"\n'
+        f'[paths]\nsystem_root = "{(tmp_path / "dados").as_posix()}"\ndata_root = "{(tmp_path / "temp").as_posix()}"\n'
+    )
+    (tmp_path / "canais.yaml").write_text("sources:\n  - {id: 1, slug: tv-band, kind: tv, pasta: 'D:/x/{data}/Band'}\n")
+    cfg = ConfigLeitor.load(tmp_path / "leitor.toml", tmp_path / "canais.yaml")
+    assert cfg.agent.agent.name == "leitor-bov06" and cfg.channels.sources[0].slug == "tv-band"
+    assert cfg.validate_environment() == [] and (tmp_path / "dados").is_dir()
+
+
+# ── indexador ────────────────────────────────────────────────────────────────
+
+def test_agrupar_cortes_nos_quadros_chave():
+    assert agrupar_cortes([0, 2, 4, 6, 8, 10, 12], 14) == [0.0, 6, 12]
+    assert agrupar_cortes([0, 10, 20], 25) == [0.0, 10, 20]  # SPO08: quadro-chave a cada 10 s
+    assert agrupar_cortes([], 30) == [0.0]
+
+
+def test_so_entra_bloco_renomeado_e_parado(tmp_path):
+    pasta = tmp_path / "p"
+    ok = _bloco(pasta, "14.00.00-14.04.00.mp4", 120)
+    _bloco(pasta, "14.04.00-14.08.00.mp4", 5)          # ainda sendo escrito (recente)
+    _bloco(pasta, "stream-133-953792.mp4", 300)        # nome do ffmpeg em gravação
+    _bloco(pasta, "14.00.00-14.04.00.jpg", 300)        # miniatura do legado
+    assert blocos_prontos(pasta, time.time()) == [ok]
+
+
+def test_ciclo_indexa_com_inicio_pelo_fim_da_escrita_e_reconcilia(tmp_path):
+    canal = _canal(tmp_path)
+    hoje = date.today().isoformat()
+    f = _bloco(Path(canal.pasta_do_dia(hoje)), "14.00.00-14.04.00.mp4", 120)
+    conn = conectar(tmp_path / "cat.sqlite3")
+    medir = lambda arq, kind: Medida(237.5, [0.0, 6.0, 12.0])  # noqa: E731
+    assert ciclo(conn, canal, medir_fn=medir) == 1
+    assert ciclo(conn, canal, medir_fn=medir) == 0  # idempotente
+    fim = datetime.fromtimestamp(f.stat().st_mtime)
+    segs = [s for d in (hoje, (date.today() - timedelta(days=1)).isoformat()) for s in listar_segmentos_do_dia(conn, "tv-band", d)]
+    assert len(segs) == 1
+    seg = segs[0]
+    assert abs((fim - datetime.fromisoformat(seg.started_at)).total_seconds() - 237.5) < 1.1
+    assert seg.duration_ms == 237500 and json.loads(seg.fatias) == {"cortes_s": [0.0, 6.0, 12.0]}
+    # o legado apagou o bloco: vira purged no catálogo, e o leitor nunca apaga nada
+    f.unlink()
+    dia_seg = seg.started_at[:10]
+    assert reconciliar(conn, "tv-band", dia_seg) == 1
+    assert listar_segmentos_do_dia(conn, "tv-band", dia_seg, incluir_purgados=True)[0].state == SegmentState.purged
+
+
+# ── pedaços do player ────────────────────────────────────────────────────────
+
+def test_cortes_do_segmento_e_playlist_com_url_propria():
+    pedacos = cortes_do_segmento(json.dumps({"cortes_s": [0, 6, 12]}), 15.0)
+    assert pedacos == [(0.0, 6.0), (6.0, 6.0), (12.0, 3.0)]
+    assert cortes_do_segmento(None, 240.0) == [(0.0, 240.0)]
+    assert cortes_do_segmento(json.dumps([[0, 0], [100, 2]]), 10.0) == [(0.0, 10.0)]  # formato do gravador: ignora
+    inicio = datetime(2026, 12, 1, 14, 0).astimezone()
+    m3u8 = montar_playlist(
+        [EntradaSegmento(started_at=inicio, url="", duration_ms=15000,
+                         pedacos_url=[(t0, d, f"p/{int(t0 * 1000)}.ts") for t0, d in pedacos])],
+        dia_corrente=False, segment_seconds=240,
+    )
+    assert "#EXT-X-BYTERANGE" not in m3u8 and "p/6000.ts" in m3u8 and "#EXT-X-TARGETDURATION:6" in m3u8
+    assert m3u8.count("#EXT-X-PROGRAM-DATE-TIME") == 3
+
+
+def test_comando_do_pedaco_desloca_o_relogio():
+    cmd = comando_fatia("ffmpeg", Path("b.mp4"), 120.0, 6.0, Path("o.ts"))
+    assert cmd[cmd.index("-ss") + 1] == "120.000" and cmd[cmd.index("-output_ts_offset") + 1] == "120.000"
+    assert cmd.index("-ss") < cmd.index("-i") and "-copyts" not in cmd  # -copyts + -t cortava quase tudo (F0)
+
+
+# ── descoberta ───────────────────────────────────────────────────────────────
+
+LINHA_BOV = ('"Resources\\ffmpeg\\Windows\\ffmpeg.exe"  -i "rtsp://192.168.1.168/6" -vcodec copy -f segment '
+             '-segment_time 240 "D:\\Sistema\\ftp\\arquivos\\stream\\2026-12-01\\Band\\stream-%03d-553242.mp4"')
+LINHA_SPO = ('"Resources\\ffmpeg\\Windows\\ffmpeg.exe"  -i "https://radio.x/stream?1656" -f segment -segment_time 600 '
+             '-vn "D:\\sistema\\ftp\\arquivos\\192.168.0.225\\2026-12-01\\20039\\stream-%03d-818465.mp3"')
+
+
+def test_links_do_legado_pela_linha_de_comando():
+    mapa = links_do_legado([LINHA_BOV, LINHA_SPO, "outra coisa"])
+    assert mapa[r"d:\sistema\ftp\arquivos\stream\band"] == "rtsp://192.168.1.168/6"
+    assert mapa[r"d:\sistema\ftp\arquivos\192.168.0.225\20039"] == "https://radio.x/stream?1656"
+
+
+def test_descobrir_canais_nas_pastas_do_legado(tmp_path):
+    hoje = date.today()
+    raiz = tmp_path / "arquivos"
+    _bloco(raiz / "stream" / hoje.isoformat() / "Band", "14.00.00-14.04.00.mp4", 100)
+    _bloco(raiz / "stream" / hoje.isoformat() / "Band", "stream-001-1.mp4", 1)
+    _bloco(raiz / "192.168.0.225" / hoje.isoformat() / "20039", "14.00.00-14.10.00.mp3", 100)
+    (raiz / "stream" / hoje.isoformat() / "Vazio").mkdir()
+    achados = descobrir([raiz], hoje=hoje, linhas_ffmpeg=[])
+    por_nome = {a.nome: a for a in achados}
+    assert set(por_nome) == {"Band", "20039"}
+    assert por_nome["Band"].tipo == "tv" and por_nome["20039"].tipo == "radio"
+    assert por_nome["Band"].pasta.endswith(str(Path("stream") / "{data}" / "Band"))
+    assert por_nome["Band"].blocos_hoje == 1

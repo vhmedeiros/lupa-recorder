@@ -12,7 +12,10 @@ estagna a vigilância. Cada request abre a própria conexão só-leitura no cat�
 
 from __future__ import annotations
 
-import fcntl
+try:  # só Linux — no Windows (Lupa Leitor) o IP da tailnet vem de `tailscale ip -4`
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None
 import ipaddress
 import json
 import logging
@@ -164,6 +167,8 @@ def _e_ip_tailnet(valor: str) -> bool:
 
 
 def _ip_da_interface(nome: str) -> str | None:
+    if fcntl is None:
+        return None
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         req = struct.pack("256s", nome.encode()[:15])
@@ -681,16 +686,16 @@ class ServidorHttp(ThreadingHTTPServer):
     allow_reuse_address = True
     ctx: ContextoServidor
 
-    def __init__(self, endereco: tuple[str, int], ctx: ContextoServidor) -> None:
-        super().__init__(endereco, _HandlerHttp)
+    def __init__(self, endereco: tuple[str, int], ctx: ContextoServidor, handler=None) -> None:
+        super().__init__(endereco, handler or _HandlerHttp)
         self.ctx = ctx
 
 
-def criar_servidor(ctx: ContextoServidor, host: str, port: int) -> ServidorHttp:
-    return ServidorHttp((host, port), ctx)
+def criar_servidor(ctx: ContextoServidor, host: str, port: int, handler=None) -> ServidorHttp:
+    return ServidorHttp((host, port), ctx, handler)
 
 
-def iniciar_servidores(ctx: ContextoServidor) -> list[ServidorHttp]:
+def iniciar_servidores(ctx: ContextoServidor, handler=None) -> list[ServidorHttp]:
     """Um `ServidorHttp` por endereço de bind — sempre loopback, mais o IP da tailnet
     quando detectado. **Nunca 0.0.0.0.** Cada um roda `serve_forever` numa thread
     daemon; o chamador guarda a lista pra dar `shutdown()` no encerramento."""
@@ -708,7 +713,7 @@ def iniciar_servidores(ctx: ContextoServidor) -> list[ServidorHttp]:
 
     servidores: list[ServidorHttp] = []
     for host, port in binds:
-        srv = criar_servidor(ctx, host, port)
+        srv = criar_servidor(ctx, host, port, handler)
         threading.Thread(target=srv.serve_forever, name=f"http-{host}", daemon=True).start()
         servidores.append(srv)
     return servidores

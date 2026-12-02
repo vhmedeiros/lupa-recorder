@@ -39,6 +39,9 @@ class EntradaSegmento:
     # com os dois, o segmento sai em pedaços #EXT-X-BYTERANGE; sem, sai inteiro (como antes).
     fatias: list[list[float]] | None = None
     tamanho: int | None = None
+    # Lupa Leitor: pedaços com URL PRÓPRIA [(segundos_desde_o_início, duração, url)] — cada um é
+    # gerado sob demanda a partir do MP4/MP3 do legado. Tem precedência sobre `fatias`.
+    pedacos_url: list[tuple[float, float, str]] | None = None
 
 
 def _duracoes(
@@ -101,9 +104,16 @@ def montar_playlist(
     target = math.ceil(max(duracoes)) if duracoes else segment_seconds
 
     com_fatias = any(e.fatias and len(e.fatias) > 1 and e.tamanho for e in entradas)
-    pedacos_por_entrada = [_pedacos(e, duracoes[i]) for i, e in enumerate(entradas)]
-    maior = max((d for lista in pedacos_por_entrada for _, _, _, d in lista), default=0.0)
-    if com_fatias:
+    # (offset, byte_inicial, tamanho, duração, url) — url None = a do segmento
+    pedacos_por_entrada = [
+        [(o, 0, None, d, u) for o, d, u in e.pedacos_url]
+        if e.pedacos_url
+        else [(o, b, t, d, None) for o, b, t, d in _pedacos(e, duracoes[i])]
+        for i, e in enumerate(entradas)
+    ]
+    pedacos_proprios = any(e.pedacos_url for e in entradas)
+    maior = max((d for lista in pedacos_por_entrada for _, _, _, d, _ in lista), default=0.0)
+    if com_fatias or pedacos_proprios:
         target = math.ceil(maior) if maior else target
 
     linhas = [
@@ -119,13 +129,13 @@ def montar_playlist(
     for i, entrada in enumerate(entradas):
         if i > 0:
             linhas.append("#EXT-X-DISCONTINUITY")
-        for offset_s, inicio_byte, tamanho, dur in pedacos_por_entrada[i]:
+        for offset_s, inicio_byte, tamanho, dur, url in pedacos_por_entrada[i]:
             momento = entrada.started_at + timedelta(seconds=offset_s)
             linhas.append(f"#EXT-X-PROGRAM-DATE-TIME:{momento.isoformat(timespec='milliseconds')}")
             linhas.append(f"#EXTINF:{dur:.3f},")
             if tamanho is not None:
                 linhas.append(f"#EXT-X-BYTERANGE:{tamanho}@{inicio_byte}")
-            linhas.append(entrada.url)
+            linhas.append(url or entrada.url)
 
     if not dia_corrente:
         linhas.append("#EXT-X-ENDLIST")
