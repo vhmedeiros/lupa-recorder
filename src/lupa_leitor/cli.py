@@ -48,6 +48,20 @@ def _caminho(valor: str | None, nome: str) -> Path:
     return local if local.exists() else PASTA_PADRAO / nome
 
 
+def disco_das_gravacoes(raizes: list[Path], descobertos: list[dict]) -> Path | None:
+    """O disco que o heartbeat informa como "acervo": o da pasta onde há canais gravando (achado de
+    campo 02/12/2026 na BOV06: existiam C:\\Sistema\\ftp\\arquivos e D:\\...; o leitor informava o C:,
+    vazio, e não o D:, com as gravações e 94% usado). Sem descobertos ainda, a primeira raiz."""
+    contagem: dict[str, int] = {}
+    for d in descobertos:
+        raiz = next((r for r in raizes if str(d.get("pasta", "")).lower().startswith(str(r).lower())), None)
+        if raiz is not None:
+            contagem[str(raiz)] = contagem.get(str(raiz), 0) + 1
+    if contagem:
+        return Path(max(contagem, key=contagem.get))
+    return raizes[0] if raizes else None
+
+
 def _instalar_sinais(loop: asyncio.AbstractEventLoop, parar: asyncio.Event) -> None:
     """Linux: add_signal_handler. Windows: signal.signal (Ctrl+C do console / parada do serviço)."""
     if os.name != "nt":
@@ -102,7 +116,7 @@ async def _rodar(cfg: ConfigLeitor, caminho_canais: Path) -> int:
             return {
                 "agente": AGENTE,
                 "agent_version": __version__,
-                "disco_acervo": _disco(raizes[0]) if raizes else None,  # o disco do legado
+                "disco_acervo": _disco(disco_das_gravacoes(raizes, descobertos)),
                 "descobertos": list(descobertos),
             }
 
