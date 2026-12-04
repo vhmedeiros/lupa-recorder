@@ -15,9 +15,10 @@ fazer nas suas fontes. Para cada pedido:
 6. avisa a Lupa (`result`), que cria o Recording e um Clipping por cliente — ou `fail` com o
    motivo, que aparece no Estúdio.
 
-A precisão do corte é de quadro-chave: o `-ss` antes da entrada começa no quadro-chave anterior
-ao início marcado (≤ 2 s na placa HDMI; o GOP da fonte nas de rede) — o clipe nunca perde o
-começo da fala.
+A precisão do corte é de quadro-chave: na TV do gravador (`.ts`), som e imagem começam **juntos**
+no quadro-chave anterior ao início marcado (≤ 2 s na placa HDMI; o GOP da fonte nas de rede) — o
+clipe nunca perde o começo da fala e não depende da edit list do MP4, que alguns players ignoram
+(0.3.4: medido até 9 s de som fora de hora num player desses).
 
 Funções puras (`escolher_trecho`, `comando_corte`) testadas sem ffmpeg; o laço recebe HTTP e
 subprocesso injetáveis.
@@ -117,19 +118,98 @@ def escolher_trecho(
     )
 
 
+@dataclass
+class InicioNoQuadroChave:
+    """Onde o clipe começa de verdade, no relógio interno do 1º arquivo (s)."""
+
+    dts: float
+    pts: float
+    antecipado_s: float  # quanto antes do ponto marcado
+
+
+# Metade de um quadro de AAC (1024 amostras a 48 kHz): arredonda para o quadro de som mais perto.
+MEIO_QUADRO_AAC_S = 0.0107
+FOLGA_FIM_S = 0.5
+
+
+def escolher_quadro_chave(pacotes_csv: str, ponto_s: float) -> InicioNoQuadroChave | None:
+    """Último quadro-chave até `ponto_s`; se não houver, o primeiro depois. `pacotes_csv` é a saída
+    do ffprobe (`pts_time,dts_time,flags`)."""
+    escolhido = None
+    for linha in pacotes_csv.splitlines():
+        campos = linha.strip().split(",")
+        if len(campos) < 3 or "K" not in campos[2]:
+            continue
+        try:
+            pts, dts = float(campos[0]), float(campos[1])
+        except ValueError:
+            continue
+        if escolhido is not None and pts > ponto_s + 0.0005:
+            break
+        escolhido = InicioNoQuadroChave(dts, pts, ponto_s - pts)
+    return escolhido
+
+
+def achar_quadro_chave(ffprobe: str | None, arquivo: Path, ponto_s: float) -> InicioNoQuadroChave | None:
+    """`None` (corte como antes) se não der para medir ou se não for `.ts`: no MP4 do leitor o
+    ffmpeg já começa som e imagem juntos."""
+    if not ffprobe or arquivo.suffix.lower() != ".ts":
+        return None
+    try:
+        saida = subprocess.run(
+            [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+             "packet=pts_time,dts_time,flags", "-of", "csv=p=0", str(arquivo)],
+            capture_output=True, text=True, timeout=60, check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return escolher_quadro_chave(saida, ponto_s)
+
+
+def medir_inicio_video(ffprobe: str, clipe: Path) -> float | None:
+    """Em que instante do clipe já cortado a imagem começa (0 a ~0,4 s: o concat entrega também
+    som anterior ao `inpoint`, e a sobra muda a cada corte — só medindo). É o `dts`: num player que
+    ignora a edit list, a imagem conta a partir dele."""
+    try:
+        saida = subprocess.run(
+            [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+             "format=start_time:packet=dts_time", "-read_intervals", "%+#1", "-of", "json", str(clipe)],
+            capture_output=True, text=True, timeout=60, check=False,
+        ).stdout
+        dados = json.loads(saida)
+        return float(dados["packets"][0]["dts_time"]) - float(dados["format"]["start_time"])
+    except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def comando_alinhar(ffmpeg: str, bruto: Path, saida: Path, inicio_video_s: float) -> list[str]:
+    """2ª passada, sem recodificar: descarta o som anterior ao 1º quadro. Som e imagem passam a
+    começar juntos, e o MP4 toca certo mesmo em player que ignora a edit list."""
+    limite = inicio_video_s - MEIO_QUADRO_AAC_S
+    return [
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", str(bruto),
+        "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+        "-bsf:a", f"noise=drop=lt(pts*tb\\,{limite:.6f})",
+        "-movflags", "+faststart", "-f", "mp4", str(saida),
+    ]
+
+
 def comando_corte(
-    ffmpeg: str, lista: Path, saida: Path, trecho: Trecho, *, kind: str, formato_audio: str
+    ffmpeg: str, lista: Path, saida: Path, trecho: Trecho, *, kind: str, formato_audio: str,
+    inicio: InicioNoQuadroChave | None = None,
 ) -> list[str]:
     # O começo do clipe vai na LISTA (`inpoint`, ver conteudo_lista), não em `-ss`: com o
     # demuxer concat + `-c copy`, o `-ss` não descartava nada — o MP4 levava tudo desde o
     # começo do 1º segmento de 4 min (escondido por uma edit list: a duração parecia certa,
     # mas um clipe de 2min43s pesava 104 MB em vez de ~43 MB; achado de campo 01/12/2026).
     # O fim é por duração (`-t`), que conta a partir do `inpoint`.
+    # A folga cobre a sobra do começo, que também conta no `-t` (nunca cortar o fim da fala).
+    duracao = trecho.duracao_s + (max(0.0, inicio.antecipado_s) + FOLGA_FIM_S if inicio else 0.0)
     cmd = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-f", "concat", "-safe", "0",
         "-i", str(lista),
-        "-t", f"{trecho.duracao_s:.3f}",
+        "-t", f"{duracao:.3f}",
     ]
     if kind == "tv":
         cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", "-f", "mp4"]
@@ -140,15 +220,19 @@ def comando_corte(
     return [*cmd, str(saida)]
 
 
-def conteudo_lista(trecho: Trecho, inicio_relogio_s: float = 0.0) -> str:
+def conteudo_lista(
+    trecho: Trecho, inicio_relogio_s: float = 0.0, inicio: InicioNoQuadroChave | None = None
+) -> str:
     """Lista do demuxer concat com o `inpoint` no 1º arquivo. O `inpoint` é no relógio interno
     do arquivo, que no MPEG-TS não começa em 0 (o muxer começa em ~1,4 s): sem somar o
-    `start_time`, o áudio entrava 1,4 s antes do ponto marcado. A imagem começa no 1º
-    quadro-chave a partir do ponto (a placa força um a cada 2 s)."""
+    `start_time`, o áudio entrava 1,4 s antes do ponto marcado. Com `inicio`, o ponto é o do
+    quadro-chave escolhido; sem ele, a imagem começa no 1º quadro-chave a partir do ponto."""
     linhas = []
     for i, arquivo in enumerate(trecho.arquivos):
         linhas.append(f"file '{arquivo}'\n")
-        if i == 0 and trecho.deslocamento_s > 0:
+        if i == 0 and inicio:
+            linhas.append(f"inpoint {inicio.dts:.6f}\n")
+        elif i == 0 and trecho.deslocamento_s > 0:
             linhas.append(f"inpoint {trecho.deslocamento_s + inicio_relogio_s:.3f}\n")
     return "".join(linhas)
 
@@ -231,6 +315,21 @@ def _formato_audio(ffprobe: str | None, arquivo: Path) -> str:
     return "mp3" if saida.startswith("mp3") else "aac"
 
 
+def _alinhar(ffmpeg: str, ffprobe: str, clipe: Path, rodar, timeout: float) -> None:
+    """Troca o clipe pelo alinhado. Qualquer falha mantém o clipe como está: ele continua certo
+    nos players que respeitam a edit list."""
+    inicio_video_s = medir_inicio_video(ffprobe, clipe)
+    if inicio_video_s is None or inicio_video_s < MEIO_QUADRO_AAC_S:
+        return
+    alinhado = clipe.with_name("alinhado.mp4")
+    try:
+        rodar(comando_alinhar(ffmpeg, clipe, alinhado, inicio_video_s), timeout=timeout)
+        if alinhado.exists() and alinhado.stat().st_size > 0:
+            alinhado.replace(clipe)
+    except (ErroCorte, OSError, subprocess.SubprocessError):
+        logger.exception("não consegui alinhar o clipe — segue o corte sem alinhar")
+
+
 def cortar_e_enviar(job: dict, fonte: SourceConfig, trecho: Trecho, pasta: Path, presign: Callable[[str, bool], dict], *, rodar=_rodar, enviar=enviar_arquivo) -> dict:
     """Corta, tira a capa, sobe tudo e devolve o corpo do `result`. Bloqueante (rode numa thread)."""
     ffmpeg = localizar("ffmpeg")
@@ -241,12 +340,19 @@ def cortar_e_enviar(job: dict, fonte: SourceConfig, trecho: Trecho, pasta: Path,
     ext = extensao(str(fonte.kind), formato_audio)
 
     lista = pasta / "lista.txt"
-    lista.write_text(conteudo_lista(trecho, inicio_do_relogio(ffprobe, trecho.arquivos[0])))
+    relogio = inicio_do_relogio(ffprobe, trecho.arquivos[0])
+    inicio = None
+    if fonte.kind == "tv":
+        inicio = achar_quadro_chave(ffprobe, trecho.arquivos[0], trecho.deslocamento_s + relogio)
+    lista.write_text(conteudo_lista(trecho, relogio, inicio))
     saida = pasta / f"clipe.{ext}"
-    rodar(comando_corte(ffmpeg, lista, saida, trecho, kind=str(fonte.kind), formato_audio=formato_audio),
+    rodar(comando_corte(ffmpeg, lista, saida, trecho, kind=str(fonte.kind), formato_audio=formato_audio,
+                        inicio=inicio),
           timeout=max(120, trecho.duracao_s))
     if not saida.exists() or saida.stat().st_size == 0:
         raise ErroCorte("o corte não gerou arquivo.")
+    if inicio and ffprobe:
+        _alinhar(ffmpeg, ffprobe, saida, rodar, max(120, trecho.duracao_s))
 
     capa = None
     if fonte.kind == "tv":

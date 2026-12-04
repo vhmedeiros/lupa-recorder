@@ -86,9 +86,62 @@ def test_lista_leva_inpoint_somado_ao_relogio_do_arquivo():
     assert "inpoint" not in clipes.conteudo_lista(t0, 1.4)
 
 
+PACOTES = "1.467,1.400,K__\n1.500,1.433,___\n3.467,3.400,K__\n5.467,5.400,K__\nN/A,N/A,K__\n"
+
+
+def test_quadro_chave_anterior_ao_ponto():
+    q = clipes.escolher_quadro_chave(PACOTES, 5.0)
+    assert (q.dts, q.pts) == (3.4, 3.467) and q.antecipado_s == pytest.approx(1.533)
+    assert clipes.escolher_quadro_chave(PACOTES, 3.467).dts == 3.4  # ponto em cima do quadro-chave
+    assert clipes.escolher_quadro_chave(PACOTES, 0.5).dts == 1.4  # nenhum antes: o primeiro
+    assert clipes.escolher_quadro_chave("", 5.0) is None
+
+
+def test_lista_e_duracao_usam_o_quadro_chave():
+    t = escolher_trecho(SEGS, _t("14:01:00"), _t("14:02:00"), nominal_s=240)
+    q = clipes.InicioNoQuadroChave(dts=60.2, pts=60.267, antecipado_s=1.133)
+    assert "inpoint 60.200000" in clipes.conteudo_lista(t, 1.4, q)
+    cmd = comando_corte("ffmpeg", Path("l"), Path("o"), t, kind="tv", formato_audio="aac", inicio=q)
+    # antecipa o começo sem encurtar o fim
+    assert float(cmd[cmd.index("-t") + 1]) == pytest.approx(60 + 1.133 + clipes.FOLGA_FIM_S)
+
+
+def test_mp4_do_leitor_corta_como_antes():
+    assert clipes.achar_quadro_chave("ffprobe", Path("bloco.mp4"), 10) is None
+
+
+def test_alinhar_troca_o_clipe(tmp_path, monkeypatch):
+    clipe = tmp_path / "clipe.mp4"
+    clipe.write_bytes(b"bruto")
+    monkeypatch.setattr(clipes, "medir_inicio_video", lambda *_: 0.3)
+    cmds = []
+
+    def rodar(cmd, timeout):
+        cmds.append(cmd)
+        Path(cmd[-1]).write_bytes(b"alinhado")
+
+    clipes._alinhar("ffmpeg", "ffprobe", clipe, rodar, 60)
+    assert clipe.read_bytes() == b"alinhado" and "copy" in cmds[0]
+    assert "noise=drop=lt(pts*tb\\,0.289300)" in cmds[0]
+
+
+@pytest.mark.parametrize("medida", [None, 0.0, 0.3])
+def test_alinhar_com_falha_mantem_o_clipe(tmp_path, monkeypatch, medida):
+    clipe = tmp_path / "clipe.mp4"
+    clipe.write_bytes(b"bruto")
+    monkeypatch.setattr(clipes, "medir_inicio_video", lambda *_: medida)
+
+    def rodar(cmd, timeout):
+        raise ErroCorte("falhou")
+
+    clipes._alinhar("ffmpeg", "ffprobe", clipe, rodar, 60)
+    assert clipe.read_bytes() == b"bruto"
+
+
 def test_cortar_e_enviar_sobe_clipe_e_capa(tmp_path, monkeypatch):
     monkeypatch.setattr(clipes, "localizar", lambda nome: f"/usr/bin/{nome}")
     monkeypatch.setattr(clipes, "inicio_do_relogio", lambda _f, _a: 1.4)
+    monkeypatch.setattr(clipes, "achar_quadro_chave", lambda *_: None)
     monkeypatch.setattr(clipes, "obter_duracao_ms_via_ffprobe", lambda _p: 60_000)
     fonte = SourceConfig(id=1, slug="tv-band", kind="tv", protocol="hls", url="http://x")
     t = escolher_trecho(SEGS, _t("14:01:00"), _t("14:02:00"), nominal_s=240)
