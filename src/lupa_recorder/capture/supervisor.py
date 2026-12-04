@@ -59,6 +59,10 @@ logger = logging.getLogger(__name__)
 WATCHDOG_TIMEOUT_S = 90.0  # "sem byte novo em 90s com o processo vivo" — plano §1.2
 POLL_INTERVAL_S = 5.0
 SIGTERM_GRACE_S = 5.0  # achado de campo (Bloomberg): SIGTERM sozinho não basta, escalar
+# 2º pedido de parada (0.3.11). O ffmpeg só olha o 1º pedido quando chega o próximo dado: num HLS de
+# pedaços de 10 s, isso leva até ~10 s (Docker, 04/12/2026: até 6,2 s). O 2º pedido corta a espera, e
+# ele sai na hora. Nada se perde: desde a 0.3.6 cada pacote já está gravado (`flush_packets=1`).
+SEGUNDO_PEDIDO_GRACE_S = 3.0
 YOUTUBE_RESTART_INTERVAL_S = 3 * 3600  # ajuste 2026-08-28 — metade da janela medida (~6h)
 TEMPO_SAUDAVEL_PRA_RESETAR_BACKOFF_S = 300.0
 # Defeitos no conteúdo (0.3.9): no máximo 2 análises ao mesmo tempo na máquina toda. Os 26 canais
@@ -142,6 +146,7 @@ class SourceSupervisor:
         watchdog_timeout_s: float = WATCHDOG_TIMEOUT_S,
         poll_interval_s: float = POLL_INTERVAL_S,
         sigterm_grace_s: float = SIGTERM_GRACE_S,
+        segundo_pedido_grace_s: float = SEGUNDO_PEDIDO_GRACE_S,
         backoff: BackoffPolicy | None = None,
         flapping: FlappingTracker | None = None,
         catalog_conn: sqlite3.Connection | None = None,
@@ -159,6 +164,7 @@ class SourceSupervisor:
         self.watchdog_timeout_s = watchdog_timeout_s
         self.poll_interval_s = poll_interval_s
         self.sigterm_grace_s = sigterm_grace_s
+        self.segundo_pedido_grace_s = segundo_pedido_grace_s
         self.backoff = backoff or BackoffPolicy()
         self.flapping = flapping or FlappingTracker()
         # opcional de propósito: os testes do supervisor não passam catálogo nenhum, e o
@@ -440,11 +446,28 @@ class SourceSupervisor:
         except ProcessLookupError:
             return  # morreu sozinho entre a checagem e o sinal
         except TimeoutError:
-            # achado de campo (Bloomberg, TV Cultura): SIGTERM sozinho não mata um
-            # ffmpeg preso em loop de reconexão morto — precisa escalar.
-            self._evento("sigkill", "SIGTERM não bastou, escalando pra SIGKILL")
+            pass
+        else:
+            return
+        # Achado de campo 04/12/2026 (tv-camara, HLS): o 1º pedido só é visto quando chega o
+        # próximo dado. O 2º corta a espera.
+        logger.info("fonte %s: o ffmpeg não parou em %.0f s; pedindo de novo", self.source.slug, self.sigterm_grace_s)
+        try:
+            processo.send_signal(signal.SIGTERM)
+            await asyncio.wait_for(processo.wait(), timeout=self.segundo_pedido_grace_s)
+            return
+        except ProcessLookupError:
+            return
+        except TimeoutError:
+            pass
+        # achado de campo (Bloomberg, TV Cultura): um ffmpeg preso em reconexão não atende
+        # nem o 2º pedido — precisa forçar.
+        self._evento("sigkill", "não parou com dois pedidos; forçado a parar (SIGKILL)")
+        try:
             processo.send_signal(signal.SIGKILL)
-            await processo.wait()
+        except ProcessLookupError:
+            return
+        await processo.wait()
 
     # Achado de campo 01/12/2026: só o `recover` media a duração; na captura normal o
     # `duration_ms` ficava NULL. A Fase 2 precisa da minutagem exata pra cortar clipe e a

@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.10**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.11**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.10 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.11 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.4 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -212,7 +212,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.10 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.11 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -555,6 +555,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.11 | Canal de HLS não é mais forçado a parar: um 2º pedido de parada antes de forçar | #26 |
 | 0.3.10 | O gravador para em ~2 s (levava de 11 a 40 s; o serviço só espera 30 s) | #25 |
 | 0.3.9 | Defeitos no conteúdo (sem som, imagem preta ou parada) e avisos do ffmpeg na Lupa | #24 |
 | 0.3.8 | Heartbeat leva a saúde do gravador para a tela Gravadores da Lupa | #23 |
