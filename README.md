@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.4**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.5**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.4 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.5 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.4 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -211,7 +211,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.4 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.5 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -338,6 +338,7 @@ Para encurtar os comandos: `LR=/opt/lupa-recorder/current/bin/lupa-recorder`
 | Testar um link | `$LR probe "<link>"` |
 | Medir a máquina | `sudo -u lupa $LR bench --segundos 60` |
 | Refazer o catálogo (serviço parado) | `sudo -u lupa $LR recover` |
+| Ver registros errados (grava só com `--aplicar`) | `sudo -u lupa $LR consertar-catalogo` |
 | Reiniciar | `sudo systemctl restart lupa-recorder` |
 | Parar / ligar | `sudo systemctl stop lupa-recorder` / `sudo systemctl start lupa-recorder` |
 | Espaço no disco | `df -h /mnt/acervo` |
@@ -541,6 +542,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.5 | `consertar-catalogo`: mede de novo os blocos com registro errado | #20 |
 | 0.3.4 | Clipe de TV: som e imagem começam juntos, sem recomprimir | #19 |
 | 0.3.3 | O bloco ainda aberto não entra mais no catálogo antes da hora | #18 |
 | 0.3.2 | Placa HDMI: som e imagem no mesmo relógio (o som saía adiantado) | #17 |
