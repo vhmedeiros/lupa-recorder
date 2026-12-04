@@ -425,6 +425,17 @@ async def _manter_prazo(http, lupa, job_id, intervalo_s: float) -> None:
             return
 
 
+async def _avisar_lupa(http, lupa, caminho: str, corpo: dict) -> int | None:
+    """Numa thread (0.3.16): a resposta pode levar até 30 s, e nesse tempo os outros pedidos
+    precisam continuar andando. Sem resposta (Lupa fora do ar), devolve `None`."""
+    try:
+        status, _ = await asyncio.to_thread(http, lupa.url, lupa.recorder_key, "POST", caminho, corpo)
+        return status
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        logger.warning("clipe: não consegui avisar a Lupa (%s %s)", caminho, exc)
+        return None
+
+
 def espera_maxima_s(fonte: SourceConfig) -> float:
     return ESPERA_BLOCO_LONGO_S if fonte.segment_seconds > BLOCO_LONGO_S else ESPERA_MAX_S
 
@@ -444,13 +455,13 @@ async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, ht
     lupa = cfg.agent.lupa
     job_id = job["id"]
 
-    def falhar(motivo: str) -> None:
+    async def falhar(motivo: str) -> None:
         logger.warning("clipe #%s falhou: %s", job_id, motivo)
-        http(lupa.url, lupa.recorder_key, "POST", f"/{job_id}/fail", {"erro": motivo})
+        await _avisar_lupa(http, lupa, f"/{job_id}/fail", {"erro": motivo})
 
     fonte = next((f for f in cfg.channels.sources if f.slug == job["fonte"]), None)
     if fonte is None:
-        return falhar(f"a fonte {job['fonte']!r} não existe mais neste gravador.")
+        return await falhar(f"a fonte {job['fonte']!r} não existe mais neste gravador.")
     inicio = datetime.fromisoformat(job["inicio"].replace("Z", "+00:00"))
     fim = datetime.fromisoformat(job["fim"].replace("Z", "+00:00"))
 
@@ -463,11 +474,11 @@ async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, ht
             break
         except AindaGravando:
             if esperado >= espera_max_s:
-                return falhar("O fim do trecho ainda não foi gravado. Tente de novo em alguns minutos.")
+                return await falhar("O fim do trecho ainda não foi gravado. Tente de novo em alguns minutos.")
             await sleep(15)
             esperado += 15
         except ErroCorte as exc:
-            return falhar(str(exc))
+            return await falhar(str(exc))
 
     protegido_ate = (datetime.now() + timedelta(hours=1)).isoformat(timespec="seconds")
     for seg in trecho.segmentos:
@@ -489,10 +500,12 @@ async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, ht
         async with trava:  # um corte por vez na máquina
             resultado = await asyncio.to_thread(cortar, job, fonte, trecho, pasta, presign)
     except (ErroCorte, OSError, subprocess.SubprocessError, urllib.error.URLError) as exc:
-        return falhar(str(exc) or exc.__class__.__name__)
+        return await falhar(str(exc) or exc.__class__.__name__)
     finally:
         shutil.rmtree(pasta, ignore_errors=True)
-    status, _ = http(lupa.url, lupa.recorder_key, "POST", f"/{job_id}/result", resultado)
+    status = await _avisar_lupa(http, lupa, f"/{job_id}/result", resultado)
+    if status is None:
+        return  # sem resposta: a Lupa devolve o pedido à fila em 15 min, e ele é refeito
     if status != 200:
         logger.error("clipe #%s: a Lupa recusou o resultado (HTTP %s)", job_id, status)
     else:
