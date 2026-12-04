@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.8)
+## Mapa do código (0.3.9)
 
 | Módulo | Papel |
 |---|---|
@@ -32,6 +32,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
 | `config.py` | `agent.toml` + `channels.yaml` (pydantic). `SourceConfig` concentra as regras de um canal — a tela Gravadores da Lupa (`apps/recorders/forms.py`) **espelha** essas regras: mudou aqui, mude lá |
 | `capture/supervisor.py` | Laço de UM canal: resolve o link, sobe o ffmpeg, vigia (watchdog, backoff, flapping), reinicia |
 | `capture/strategies/*.py` | O comando ffmpeg por origem: `hls`, `http_progressive`, `rtsp`, `youtube` (yt-dlp + deno), `v4l2` (placa HDMI, x264) |
+| `capture/conteudo.py` | Defeitos no conteúdo de cada bloco (0.3.9): `silencedetect`, e na TV `blackdetect` + `freezedetect` só nos quadros-chave, com `nice`. No máximo 2 análises ao mesmo tempo. Resultado em `segment.conteudo` |
 | `capture/gerente.py` | `GerenteDeFontes`: sobe/para/troca **um** canal sem tocar nos outros (`aplicar(novas)`) |
 | `capture/fatias.py` | Índice de quadros-chave → playlist em pedaços de ~6 s (`#EXT-X-BYTERANGE`) |
 | `catalog/*` | SQLite dos blocos (`db`, `models`), `recover` de `.part` órfão (nunca apaga o que falhou: mantém o `.part` ou renomeia para `.quarentena`) |
@@ -40,7 +41,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
 | `http/*` | Servidor local `:8383` (127.0.0.1 + Tailscale): playlist do dia, blocos, resumo do dia, miniaturas, ao vivo; `auth.py` = assinatura HMAC (escopo `v1\n{fonte}\n{dia}\n{expira}`) |
 | `resolve/*` | Como obter o link: `static`, `ytdlp`, `http_refresh` |
 | `sync/heartbeat.py` | `POST /api/recorders/me/heartbeat` a cada 60 s (versões, discos, relógio, estado + config de cada canal, versão de config aplicada/erro) |
-| `sync/saude.py` | Saúde no heartbeat (0.3.8): processador, memória, espaço, último `doctor` e problemas de cada canal em 24 h. **Nunca manda link**: `sem_links` deixa só esquema e servidor |
+| `sync/saude.py` | Saúde no heartbeat (0.3.8): processador, memória, espaço, último `doctor` e problemas de cada canal em 24 h; 0.3.9: defeitos (90% do bloco, 3 blocos seguidos) e o último aviso do ffmpeg. **Nunca manda link**: `sem_links` deixa só esquema e servidor |
 | `sync/config_remota.py` | `GET /api/recorders/me/config?desde=` a cada 30 s → valida, regrava o `channels.yaml` (anterior em `.anterior`), aplica a diferença |
 | `sync/clipes.py` | Cortes pedidos no Estúdio: `clip-jobs/next` a cada 5 s → escolhe os blocos, corta (`-c copy`, início no `inpoint`), capa, presign, envia (R2 ou VM1), `result`/`fail` |
 | `health/checks.py`, `bench.py`, `probe.py`, `ferramentas.py` | `doctor`, medição de capacidade, teste de fonte, localizar binários (ffmpeg, yt-dlp, deno) |
@@ -59,6 +60,8 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
   pacote na hora (`segment_format_options=flush_packets=1`) para quando ele precisa ser forçado.
 - Placa v4l2: x264 precisa de `format=yuv420p` (senão sai High 4:2:2, que navegador não toca);
   quadro-chave a cada 2 s (corte preciso).
+- stderr do ffmpeg (0.3.9) vai para um pipe **sempre esvaziado** (`_ler_avisos`): um pipe cheio
+  trava o ffmpeg e para a gravação. Nunca pare de ler antes de o processo acabar.
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - Listas compartilhadas com o GC/miniaturas são mutadas **no lugar** pelo gerente (os laços
   releem a cada ciclo) — não troque por cópias.

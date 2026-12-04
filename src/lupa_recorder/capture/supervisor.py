@@ -26,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
+from lupa_recorder.capture import conteudo
 from lupa_recorder.capture.fatias import indexar as indexar_fatias
 from lupa_recorder.capture.policy import BackoffPolicy, FlappingTracker
 from lupa_recorder.capture.segments import (
@@ -41,6 +42,7 @@ from lupa_recorder.catalog.models import (
     Event,
     Segment,
     inserir_segmento,
+    marcar_conteudo,
     marcar_has_thumbnails,
     registrar_evento,
 )
@@ -48,6 +50,7 @@ from lupa_recorder.catalog.recover import obter_duracao_ms_via_ffprobe
 from lupa_recorder.config import SourceConfig, SourceKind, UrlResolver
 from lupa_recorder.resolve import criar_resolver
 from lupa_recorder.resolve.base import ResolvedInput, ResolveError, Resolver
+from lupa_recorder.sync.saude import sem_links
 from lupa_recorder.thumbs.extract import extrair_miniaturas_do_segmento
 from lupa_recorder.thumbs.manager import pasta_thumbs_do_dia
 
@@ -58,6 +61,20 @@ POLL_INTERVAL_S = 5.0
 SIGTERM_GRACE_S = 5.0  # achado de campo (Bloomberg): SIGTERM sozinho não basta, escalar
 YOUTUBE_RESTART_INTERVAL_S = 3 * 3600  # ajuste 2026-08-28 — metade da janela medida (~6h)
 TEMPO_SAUDAVEL_PRA_RESETAR_BACKOFF_S = 300.0
+# Defeitos no conteúdo (0.3.9): no máximo 2 análises ao mesmo tempo na máquina toda. Os 26 canais
+# fecham blocos em horários próximos; sem o limite, ocupariam as threads que medem a duração e as
+# fatias dos blocos novos.
+ANALISES_AO_MESMO_TEMPO = 2
+_semaforos: dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
+
+
+def _limite_de_analises() -> asyncio.Semaphore:
+    """Um limite por laço de eventos (o `run` tem um só; os testes, vários)."""
+    laco = asyncio.get_running_loop()
+    if laco not in _semaforos:
+        _semaforos.clear()
+        _semaforos[laco] = asyncio.Semaphore(ANALISES_AO_MESMO_TEMPO)
+    return _semaforos[laco]
 
 
 class EstadoSupervisor(enum.StrEnum):
@@ -98,7 +115,9 @@ class AsyncioSubprocessLauncher:
         return await asyncio.create_subprocess_exec(
             *comando,
             stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
+            # 0.3.9: os avisos do ffmpeg são lidos o tempo todo (`_ler_avisos`). Um pipe que
+            # ninguém esvazia enche e trava o ffmpeg — por isso a leitura nunca para.
+            stderr=asyncio.subprocess.PIPE,
         )
 
 
@@ -157,6 +176,8 @@ class SourceSupervisor:
 
         self.estado = EstadoSupervisor.parado
         self.tentativas = 0
+        # Último aviso do ffmpeg (0.3.9), sem link: `{"em": iso, "texto": ...}`. Vai no heartbeat.
+        self.ultimo_aviso: dict | None = None
         # tarefas de background (extração de thumbnail) — precisa de referência forte, senão
         # o asyncio pode coletar a tarefa no meio antes dela rodar (pegadinha documentada:
         # "save a reference to the result of create_task/ensure_future").
@@ -235,6 +256,8 @@ class SourceSupervisor:
         processo = await self.launcher.iniciar(comando)
         self.estado = EstadoSupervisor.rodando
         inicio = self._agora()
+        avisos = getattr(processo, "stderr", None)
+        leitor = asyncio.ensure_future(self._ler_avisos(avisos)) if avisos is not None else None
 
         try:
             motivo = await self._monitorar(processo, inicio, stop_event)
@@ -244,9 +267,39 @@ class SourceSupervisor:
             try:
                 await self._matar(processo)
             finally:
-                await self.strategy.teardown()
+                try:
+                    await self.strategy.teardown()
+                finally:
+                    if leitor is not None:
+                        await self._encerrar_leitor(leitor)
 
         return ResultadoCiclo(motivo=motivo, tentativas_desde_ultimo_sucesso=self.tentativas)
+
+    async def _ler_avisos(self, stream: asyncio.StreamReader) -> None:
+        """Esvazia o stderr do ffmpeg até ele fechar, guardando só o último aviso. Nunca pode
+        parar antes da hora: com o pipe cheio, o ffmpeg trava ao escrever e a gravação para."""
+        while True:
+            try:
+                linha = await stream.readline()
+            except ValueError:
+                # linha maior que o limite do asyncio: o próprio `readline` já a descartou
+                continue
+            except Exception:
+                logger.exception("fonte %s: erro lendo os avisos do ffmpeg", self.source.slug)
+                linha = await stream.read(65536)
+            if not linha:
+                return  # o ffmpeg fechou o stderr: acabou
+            texto = linha.decode(errors="replace").strip()
+            if texto:
+                self.ultimo_aviso = {"em": datetime.now().astimezone().isoformat(), "texto": sem_links(texto)}
+
+    async def _encerrar_leitor(self, leitor: asyncio.Future) -> None:
+        try:
+            await asyncio.wait_for(leitor, timeout=2)
+        except (TimeoutError, asyncio.CancelledError):
+            leitor.cancel()
+        except Exception:
+            logger.exception("fonte %s: leitor de avisos falhou", self.source.slug)
 
     @property
     def pasta_ao_vivo(self) -> Path | None:
@@ -272,7 +325,7 @@ class SourceSupervisor:
 
     def _montar_comando(self, resolved: ResolvedInput) -> list[str]:
         entrada = (
-            ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin"]
+            ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-nostats"]
             + self.strategy.build_input(resolved)
             + self.strategy.map_args()
             + self.strategy.codec_args()
@@ -340,6 +393,7 @@ class SourceSupervisor:
                 )
                 self._catalogar_segmento(promovido, duracao_ms, fatias)
                 self._agendar_thumbnails(promovido)
+                self._agendar_conteudo(promovido, duracao_ms)
             progresso = ultimo_progresso_em(self.data_root, self.source.slug)
             if progresso is not None:
                 ultimo_progresso = max(ultimo_progresso, progresso)
@@ -439,6 +493,30 @@ class SourceSupervisor:
         tarefa = asyncio.ensure_future(self._gerar_thumbnails(caminho, iniciado_em))
         self._tarefas_background.add(tarefa)
         tarefa.add_done_callback(self._tarefas_background.discard)
+
+    # Trocável no teste (sem ffmpeg de verdade).
+    analisar_conteudo = staticmethod(conteudo.analisar)
+
+    def _agendar_conteudo(self, caminho: Path, duracao_ms: int | None) -> None:
+        """Defeitos no conteúdo do bloco (0.3.9), em background: nunca atrasa a vigilância."""
+        if self.catalog_conn is None or not duracao_ms:
+            return
+        iniciado_em = started_at_do_arquivo(caminho)
+        if iniciado_em is None:
+            return
+        tarefa = asyncio.ensure_future(self._analisar_conteudo(caminho, iniciado_em, duracao_ms / 1000))
+        self._tarefas_background.add(tarefa)
+        tarefa.add_done_callback(self._tarefas_background.discard)
+
+    async def _analisar_conteudo(self, caminho: Path, started_at: str, duracao_s: float) -> None:
+        try:
+            async with _limite_de_analises():
+                resultado = await asyncio.to_thread(
+                    self.analisar_conteudo, caminho, duracao_s, tem_video=self.source.kind == SourceKind.tv
+                )
+            marcar_conteudo(self.catalog_conn, self.source.slug, started_at, resultado)
+        except Exception:
+            logger.exception("fonte %s: falha analisando o conteúdo de %s", self.source.slug, caminho)
 
     async def _gerar_thumbnails(self, caminho: Path, started_at: str) -> None:
         pasta = pasta_thumbs_do_dia(self.system_root, self.source.slug, datetime.fromisoformat(started_at))
