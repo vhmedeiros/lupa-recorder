@@ -18,6 +18,9 @@ fazer nas suas fontes. Para cada pedido:
 Enquanto faz tudo isso, a cada minuto o gravador avisa a Lupa que ainda está no corte (`renovar`,
 0.3.14). Sem o aviso, a Lupa devolve o pedido à fila depois de 15 min.
 
+Até 6 pedidos são tratados juntos (0.3.15): um que espera o bloco fechar não segura os outros. O
+corte em si é um por vez.
+
 A precisão do corte é de quadro-chave: na TV do gravador (`.ts`), som e imagem começam **juntos**
 no quadro-chave anterior ao início marcado (≤ 2 s na placa HDMI; o GOP da fonte nas de rede) — o
 clipe nunca perde o começo da fala e não depende da edit list do MP4, que alguns players ignoram
@@ -53,6 +56,14 @@ logger = logging.getLogger(__name__)
 
 INTERVALO_S = 5
 ESPERA_MAX_S = 6 * 60  # fim do clipe ainda sendo gravado: espera o segmento fechar
+# 0.3.15: canal de bloco longo (o rádio do Leitor, de 10 min: o arquivo só aparece quando o bloco
+# fecha) espera até 24 min. Decisão de 04/12/2026: margem para o Leitor atrasar ao achar o arquivo.
+# O preço: se a gravação não existe mesmo, o "falhou" só aparece depois desse tempo.
+ESPERA_BLOCO_LONGO_S = 24 * 60
+BLOCO_LONGO_S = 5 * 60
+# 0.3.15: pedidos tratados ao mesmo tempo (decisão de 04/12/2026: 6). Um pedido esperando o bloco
+# fechar não segura os outros. O corte em si (ffmpeg) continua um por vez.
+PEDIDOS_JUNTOS = 6
 TOLERANCIA_BURACO_S = 10.0
 TIMEOUT_HTTP_S = 30
 # 0.3.14: a Lupa devolve à fila o corte sem notícia há 15 min. Enquanto trabalha, o gravador
@@ -414,17 +425,22 @@ async def _manter_prazo(http, lupa, job_id, intervalo_s: float) -> None:
             return
 
 
-async def processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, http=chamar_lupa, cortar=cortar_e_enviar, sleep=asyncio.sleep, espera_max_s: float = ESPERA_MAX_S, renovar_a_cada_s: float = RENOVAR_A_CADA_S) -> None:
+def espera_maxima_s(fonte: SourceConfig) -> float:
+    return ESPERA_BLOCO_LONGO_S if fonte.segment_seconds > BLOCO_LONGO_S else ESPERA_MAX_S
+
+
+async def processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, http=chamar_lupa, cortar=cortar_e_enviar, sleep=asyncio.sleep, espera_max_s: float | None = None, renovar_a_cada_s: float = RENOVAR_A_CADA_S, trava: asyncio.Lock | None = None) -> None:
     lupa = cfg.agent.lupa
     assert lupa is not None
     prazo = asyncio.ensure_future(_manter_prazo(http, lupa, job["id"], renovar_a_cada_s))
     try:
-        await _processar_job(cfg, conn, job, http=http, cortar=cortar, sleep=sleep, espera_max_s=espera_max_s)
+        await _processar_job(cfg, conn, job, http=http, cortar=cortar, sleep=sleep, espera_max_s=espera_max_s,
+                             trava=trava or asyncio.Lock())
     finally:
         prazo.cancel()
 
 
-async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, http, cortar, sleep, espera_max_s: float) -> None:
+async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, http, cortar, sleep, espera_max_s: float | None, trava: asyncio.Lock) -> None:
     lupa = cfg.agent.lupa
     job_id = job["id"]
 
@@ -438,6 +454,8 @@ async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, ht
     inicio = datetime.fromisoformat(job["inicio"].replace("Z", "+00:00"))
     fim = datetime.fromisoformat(job["fim"].replace("Z", "+00:00"))
 
+    if espera_max_s is None:
+        espera_max_s = espera_maxima_s(fonte)
     esperado = 0.0
     while True:
         try:
@@ -468,7 +486,8 @@ async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, ht
 
     pasta = Path(tempfile.mkdtemp(prefix=f"clipe-{job_id}-", dir=cfg.agent.paths.data_root))
     try:
-        resultado = await asyncio.to_thread(cortar, job, fonte, trecho, pasta, presign)
+        async with trava:  # um corte por vez na máquina
+            resultado = await asyncio.to_thread(cortar, job, fonte, trecho, pasta, presign)
     except (ErroCorte, OSError, subprocess.SubprocessError, urllib.error.URLError) as exc:
         return falhar(str(exc) or exc.__class__.__name__)
     finally:
@@ -480,25 +499,45 @@ async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, ht
         logger.info("clipe #%s pronto (%s bytes)", job_id, resultado["bytes"])
 
 
-async def executar_loop(cfg: Config, conn: sqlite3.Connection, stop_event: asyncio.Event, *, http=chamar_lupa, sleep=asyncio.sleep) -> None:
+async def executar_loop(cfg: Config, conn: sqlite3.Connection, stop_event: asyncio.Event, *, http=chamar_lupa, sleep=asyncio.sleep, cortar=cortar_e_enviar) -> None:
     lupa = cfg.agent.lupa
     if lupa is None:
         return
     falhas = 0
-    while not stop_event.is_set():
-        try:
-            status, job = await asyncio.to_thread(http, lupa.url, lupa.recorder_key, "GET", "/next")
-            falhas = 0
-            if status == 200:
-                await processar_job(cfg, conn, job, http=http, sleep=sleep)
-                continue  # pode haver outro na fila
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            falhas += 1
-            if falhas == 1 or falhas % 60 == 0:
-                logger.warning("cortes: não consegui falar com a Lupa (%s)", exc)
-        except Exception:
-            logger.exception("cortes: erro inesperado")
-        await _dormir_ou_parar(sleep, INTERVALO_S, stop_event)
+    trava = asyncio.Lock()
+    em_andamento: set[asyncio.Task] = set()
+    try:
+        while not stop_event.is_set():
+            try:
+                if len(em_andamento) < PEDIDOS_JUNTOS:
+                    status, job = await asyncio.to_thread(http, lupa.url, lupa.recorder_key, "GET", "/next")
+                    falhas = 0
+                    if status == 200:
+                        tarefa = asyncio.ensure_future(processar_job(cfg, conn, job, http=http, sleep=sleep, cortar=cortar, trava=trava))
+                        em_andamento.add(tarefa)
+                        tarefa.add_done_callback(_ao_terminar(em_andamento, job.get("id")))
+                        continue  # pode haver outro na fila
+            except (urllib.error.URLError, OSError, ValueError) as exc:
+                falhas += 1
+                if falhas == 1 or falhas % 60 == 0:
+                    logger.warning("cortes: não consegui falar com a Lupa (%s)", exc)
+            except Exception:
+                logger.exception("cortes: erro inesperado")
+            await _dormir_ou_parar(sleep, INTERVALO_S, stop_event)
+    finally:
+        # parada do serviço: não espera o corte acabar. Sem o aviso de 1 em 1 min, a Lupa
+        # devolve o pedido à fila em 15 min, e ele é refeito.
+        for tarefa in em_andamento:
+            tarefa.cancel()
+        await asyncio.gather(*em_andamento, return_exceptions=True)
+
+
+def _ao_terminar(em_andamento: set, job_id):
+    def tirar(tarefa: asyncio.Task) -> None:
+        em_andamento.discard(tarefa)
+        if not tarefa.cancelled() and tarefa.exception() is not None:
+            logger.error("clipe #%s: erro inesperado", job_id, exc_info=tarefa.exception())
+    return tirar
 
 
 async def _dormir_ou_parar(sleep, segundos: float, stop_event: asyncio.Event) -> None:

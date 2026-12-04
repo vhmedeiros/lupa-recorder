@@ -29,8 +29,8 @@ essas máquinas viram gravadoras da Lupa (`lupa-recorder`) e o legado sai.
 
 | Máquina | Conteúdo | Fuso | IP Tailscale | Versão |
 |---|---|---|---|---|
-| **BOV06** (Boa Vista) | 8 TVs | UTC−4 | `100.119.27.91` | 0.1.4 |
-| **SPO08** (São Paulo) | ~60 rádios + 5 TVs | UTC−3 | `100.96.189.5` | 0.1.4 |
+| **BOV06** (Boa Vista) | 8 TVs | UTC−4 | `100.119.27.91` | 0.1.5 |
+| **SPO08** (São Paulo) | ~60 rádios + 5 TVs | UTC−3 | `100.96.189.5` | 0.1.5 |
 
 Plano, andamento e passo a passo (instalar, cadastrar, atualizar): `Lupa/docs/gravacao-tv-radio/leitor-legado.md`.
 
@@ -123,6 +123,7 @@ Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # o
 | 0.1.3 | #12 | Dia no **fuso da Lupa** (BOV06 em UTC−4: às 00:40 de Brasília o Estúdio via "0% do dia"); instalador acha a Tailscale em Program Files |
 | 0.1.4 | #13 | Rolo de quadros do Estúdio com os `.jpg` do legado |
 | 0.1.5 | #30 | Núcleo do gravador 0.3.14: canal errado vindo da Lupa não derruba os outros (0.3.12); corte longo não volta para a fila (0.3.14) |
+| 0.1.6 | #31 | Clipe de rádio recente não falha mais por esperar pouco (espera de até 24 min no bloco de 10 min) nem segura a fila dos outros cortes |
 
 ## Validação
 

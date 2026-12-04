@@ -286,3 +286,69 @@ async def test_destino_vm1_completa_a_url_relativa_com_a_da_lupa(ambiente):
     await clipes.processar_job(cfg, conn, job, http=http, cortar=cortar)
     assert vistos["video"]["url"] == "https://lupa/api/recorders/clipes-upload/tok"
     conn.close()
+
+
+def test_espera_maxima_cobre_um_bloco_inteiro():
+    """0.3.15: o rádio do Leitor tem blocos de 10 min; 6 min de espera não bastavam (agora 24)."""
+    radio_leitor = SourceConfig(id=1, slug="r", kind="radio", protocol="http", url="http://x", segment_seconds=600)
+    tv = SourceConfig(id=2, slug="t", kind="tv", protocol="hls", url="http://x")
+    assert clipes.espera_maxima_s(radio_leitor) == 24 * 60
+    assert clipes.espera_maxima_s(tv) == clipes.ESPERA_MAX_S  # 6 min, como antes
+
+
+async def test_pedido_esperando_nao_segura_a_fila(ambiente):
+    """0.3.15: antes, o pedido que esperava o bloco fechar parava todos os outros."""
+    cfg, conn = _cfg(ambiente)
+    for seg in SEGS:
+        inserir_segmento(conn, seg)
+    parar = asyncio.Event()
+    fila = [
+        {"id": 1, "fonte": "tv-band", "inicio": _t("14:20:00").isoformat(), "fim": _t("14:21:00").isoformat()},  # ainda não gravado
+        {"id": 2, "fonte": "tv-band", "inicio": _t("14:01:00").isoformat(), "fim": _t("14:05:00").isoformat()},  # pronto
+    ]
+    chamadas = []
+
+    def http(url, chave, metodo, caminho, corpo=None):
+        chamadas.append(caminho)
+        if caminho == "/next":
+            return (200, fila.pop(0)) if fila else (204, {})
+        if caminho == "/2/result":
+            parar.set()
+        return 200, {}
+
+    async def sleep_curto(_s):
+        await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(
+        clipes.executar_loop(cfg, conn, parar, http=http, sleep=sleep_curto, cortar=lambda *a: {"video_key": "k", "bytes": 1}),
+        timeout=3,
+    )
+    assert "/2/result" in chamadas and "/1/result" not in chamadas and "/1/fail" not in chamadas
+    conn.close()
+
+
+async def test_no_maximo_tres_pedidos_ao_mesmo_tempo(ambiente):
+    cfg, conn = _cfg(ambiente)
+    for seg in SEGS:
+        inserir_segmento(conn, seg)
+    parar = asyncio.Event()
+    entregues = []
+
+    def http(url, chave, metodo, caminho, corpo=None):
+        if caminho == "/next":
+            entregues.append(len(entregues) + 1)
+            return 200, {"id": entregues[-1], "fonte": "tv-band", "inicio": _t("14:20:00").isoformat(), "fim": _t("14:21:00").isoformat()}
+        return 200, {}
+
+    voltas = 0
+
+    async def sleep_conta(_s):
+        nonlocal voltas
+        voltas += 1
+        if voltas > 20:
+            parar.set()
+        await asyncio.sleep(0)
+
+    await asyncio.wait_for(clipes.executar_loop(cfg, conn, parar, http=http, sleep=sleep_conta), timeout=3)
+    assert len(entregues) == clipes.PEDIDOS_JUNTOS  # todos esperando: não pega o 4º
+    conn.close()
