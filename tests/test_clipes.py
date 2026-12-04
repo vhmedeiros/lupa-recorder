@@ -190,6 +190,54 @@ async def test_processar_job_conclui_e_protege_segmentos(ambiente):
     conn.close()
 
 
+async def test_corte_demorado_renova_o_prazo_na_lupa(ambiente):
+    """0.3.14: sem isto, um corte de mais de 15 min voltava para a fila na Lupa."""
+    import time
+
+    cfg, conn = _cfg(ambiente)
+    for seg in SEGS:
+        inserir_segmento(conn, seg)
+    chamadas = []
+
+    def http(url, chave, metodo, caminho, corpo=None):
+        chamadas.append(caminho)
+        return 200, {}
+
+    def corte_demorado(*a):
+        time.sleep(0.3)
+        return {"video_key": "k", "bytes": 1}
+
+    job = {"id": 7, "fonte": "tv-band", "inicio": _t("14:01:00").isoformat(), "fim": _t("14:05:00").isoformat()}
+    await clipes.processar_job(cfg, conn, job, http=http, cortar=corte_demorado, renovar_a_cada_s=0.05)
+    renovacoes = chamadas.count("/7/renovar")
+    assert renovacoes >= 3 and chamadas[-1] == "/7/result"
+    await asyncio.sleep(0.15)
+    assert chamadas.count("/7/renovar") == renovacoes  # parou junto com o corte
+    conn.close()
+
+
+async def test_lupa_antiga_sem_a_rota_para_de_renovar(ambiente):
+    import time
+
+    cfg, conn = _cfg(ambiente)
+    for seg in SEGS:
+        inserir_segmento(conn, seg)
+    chamadas = []
+
+    def http(url, chave, metodo, caminho, corpo=None):
+        chamadas.append(caminho)
+        return (404 if caminho.endswith("/renovar") else 200), {}
+
+    def corte_demorado(*a):
+        time.sleep(0.3)
+        return {"video_key": "k", "bytes": 1}
+
+    job = {"id": 7, "fonte": "tv-band", "inicio": _t("14:01:00").isoformat(), "fim": _t("14:05:00").isoformat()}
+    await clipes.processar_job(cfg, conn, job, http=http, cortar=corte_demorado, renovar_a_cada_s=0.05)
+    assert chamadas.count("/7/renovar") == 1 and chamadas[-1] == "/7/result"
+    conn.close()
+
+
 async def test_processar_job_explica_a_falha(ambiente):
     cfg, conn = _cfg(ambiente)
     chamadas = []

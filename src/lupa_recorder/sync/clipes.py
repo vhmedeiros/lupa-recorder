@@ -15,6 +15,9 @@ fazer nas suas fontes. Para cada pedido:
 6. avisa a Lupa (`result`), que cria o Recording e um Clipping por cliente — ou `fail` com o
    motivo, que aparece no Estúdio.
 
+Enquanto faz tudo isso, a cada minuto o gravador avisa a Lupa que ainda está no corte (`renovar`,
+0.3.14). Sem o aviso, a Lupa devolve o pedido à fila depois de 15 min.
+
 A precisão do corte é de quadro-chave: na TV do gravador (`.ts`), som e imagem começam **juntos**
 no quadro-chave anterior ao início marcado (≤ 2 s na placa HDMI; o GOP da fonte nas de rede) — o
 clipe nunca perde o começo da fala e não depende da edit list do MP4, que alguns players ignoram
@@ -52,6 +55,9 @@ INTERVALO_S = 5
 ESPERA_MAX_S = 6 * 60  # fim do clipe ainda sendo gravado: espera o segmento fechar
 TOLERANCIA_BURACO_S = 10.0
 TIMEOUT_HTTP_S = 30
+# 0.3.14: a Lupa devolve à fila o corte sem notícia há 15 min. Enquanto trabalha, o gravador
+# avisa a cada minuto ("ainda estou nele"); só volta para a fila o corte de quem caiu ou travou.
+RENOVAR_A_CADA_S = 60
 
 
 class ErroCorte(Exception):
@@ -393,9 +399,33 @@ def _segmentos_da_fonte(conn: sqlite3.Connection, slug: str, inicio: datetime, f
     return sorted(lista, key=lambda s: s.started_at)
 
 
-async def processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, http=chamar_lupa, cortar=cortar_e_enviar, sleep=asyncio.sleep, espera_max_s: float = ESPERA_MAX_S) -> None:
+async def _manter_prazo(http, lupa, job_id, intervalo_s: float) -> None:
+    """Roda junto com o corte e é cancelada no fim dele."""
+    while True:
+        await asyncio.sleep(intervalo_s)
+        try:
+            status, _ = await asyncio.to_thread(http, lupa.url, lupa.recorder_key, "POST", f"/{job_id}/renovar")
+        except (urllib.error.URLError, OSError, ValueError):
+            continue  # Lupa fora do ar agora: tenta no próximo minuto
+        if status in (404, 405):
+            return  # Lupa de antes desta rota: o prazo continua de 15 min
+        if status == 409:
+            logger.warning("clipe #%s: a Lupa diz que este corte não é mais desta máquina", job_id)
+            return
+
+
+async def processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, http=chamar_lupa, cortar=cortar_e_enviar, sleep=asyncio.sleep, espera_max_s: float = ESPERA_MAX_S, renovar_a_cada_s: float = RENOVAR_A_CADA_S) -> None:
     lupa = cfg.agent.lupa
     assert lupa is not None
+    prazo = asyncio.ensure_future(_manter_prazo(http, lupa, job["id"], renovar_a_cada_s))
+    try:
+        await _processar_job(cfg, conn, job, http=http, cortar=cortar, sleep=sleep, espera_max_s=espera_max_s)
+    finally:
+        prazo.cancel()
+
+
+async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, http, cortar, sleep, espera_max_s: float) -> None:
+    lupa = cfg.agent.lupa
     job_id = job["id"]
 
     def falhar(motivo: str) -> None:
