@@ -28,7 +28,7 @@ RestartSec=5
 Nice=5
 # teto de memória — o agente é enxuto; acima disso é vazamento, melhor reiniciar.
 MemoryMax=2G
-# o `run` trata SIGINT/SIGTERM: para os supervisores, promove o último .part, fecha o catálogo.
+# o `run` trata SIGINT/SIGTERM: para os supervisores e fecha o catálogo (o último .part é tratado pelo recover).
 KillSignal=SIGTERM
 TimeoutStopSec=30
 # journald é limitado por drop-in (packaging/journald-lupa-recorder.conf).

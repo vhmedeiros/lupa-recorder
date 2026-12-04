@@ -9,6 +9,7 @@ from lupa_recorder.capture.segments import pasta_do_dia
 from lupa_recorder.catalog.db import conectar
 from lupa_recorder.catalog.models import SegmentState, listar_eventos, listar_segmentos
 from lupa_recorder.catalog.recover import (
+    RemuxAdiado,
     RemuxError,
     reconstruir_catalogo_da_fonte,
     recuperar_orfaos,
@@ -102,7 +103,54 @@ class TestRecuperarOrfaos:
         eventos = listar_eventos(conn, source_slug="radio-x")
         assert any(e.kind == "recover_partial" for e in eventos)
 
-    def test_remux_falho_descarta_o_arquivo_e_registra_evento(self, conn, data_root):
+    def test_falha_da_maquina_mantem_o_part_e_nao_deixa_ts_pela_metade(self, tmp_path, monkeypatch):
+        def ffmpeg_demorado(cmd, **kwargs):
+            Path(cmd[-1]).write_bytes(b"meio")
+            raise subprocess.TimeoutExpired("ffmpeg", 60)
+
+        orfao = _criar_arquivo(tmp_path / "d", "170000.ts.part")
+        monkeypatch.setattr(subprocess, "run", ffmpeg_demorado)
+        monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/ffmpeg")
+
+        with pytest.raises(RemuxAdiado):
+            remuxar_sync(orfao)
+        assert [p.name for p in (tmp_path / "d").iterdir()] == ["170000.ts.part"]
+
+    def test_sem_ffmpeg_o_arquivo_continua_la(self, conn, data_root, monkeypatch):
+        orfao = _criar_arquivo(pasta_do_dia(data_root, "radio-x", HOJE), "170000.ts.part")
+        monkeypatch.setattr("lupa_recorder.catalog.recover.localizar", lambda _: None)
+
+        resultado = recuperar_orfaos(conn, data_root, "radio-x")
+
+        assert resultado.falhas == [orfao] and orfao.exists()
+
+    def test_erro_inesperado_num_arquivo_nao_impede_os_outros(self, conn, data_root):
+        pasta = pasta_do_dia(data_root, "radio-x", HOJE)
+        ruim = _criar_arquivo(pasta, "170000.ts.part")
+        _criar_arquivo(pasta, "170400.ts.part")
+
+        def remuxer(caminho: Path) -> Path:
+            if caminho == ruim:
+                raise ValueError("inesperado")
+            return caminho.rename(caminho.with_suffix(""))
+
+        resultado = recuperar_orfaos(conn, data_root, "radio-x", remuxer=remuxer)
+        assert len(resultado.recuperados) == 1 and ruim.exists()
+
+    def test_quarentena_nao_e_tentada_de_novo_nem_sobrescrita(self, conn, data_root):
+        pasta = pasta_do_dia(data_root, "radio-x", HOJE)
+        _criar_arquivo(pasta, "170000.ts.part", tamanho=10)
+
+        def recusa(_):
+            raise RemuxError("ilegível")
+
+        assert len(recuperar_orfaos(conn, data_root, "radio-x", remuxer=recusa).falhas) == 1
+        assert recuperar_orfaos(conn, data_root, "radio-x", remuxer=recusa).falhas == []
+        _criar_arquivo(pasta, "170000.ts.part", tamanho=20)
+        recuperar_orfaos(conn, data_root, "radio-x", remuxer=recusa)
+        assert sorted(p.stat().st_size for p in pasta.glob("*.quarentena")) == [10, 20]
+
+    def test_arquivo_recusado_vai_para_quarentena_e_registra_evento(self, conn, data_root):
         pasta = pasta_do_dia(data_root, "radio-x", HOJE)
         orfao = _criar_arquivo(pasta, "170000.ts.part")
 
@@ -112,8 +160,9 @@ class TestRecuperarOrfaos:
         resultado = recuperar_orfaos(conn, data_root, "radio-x", remuxer=remuxer_que_falha)
 
         assert resultado.recuperados == []
-        assert len(resultado.descartados) == 1
-        assert not orfao.exists()  # descartado de verdade — plano §1.4: "descarta o resto"
+        assert len(resultado.falhas) == 1
+        assert not orfao.exists()
+        assert (pasta / "170000.ts.part.quarentena").stat().st_size == 1000  # nada se perdeu
 
         eventos = listar_eventos(conn, source_slug="radio-x")
         assert any(e.kind == "recover_failed" for e in eventos)
@@ -142,7 +191,7 @@ class TestRecuperarOrfaos:
     def test_sem_nenhum_orfao_nao_faz_nada(self, conn, data_root):
         resultado = recuperar_orfaos(conn, data_root, "radio-x")
         assert resultado.recuperados == []
-        assert resultado.descartados == []
+        assert resultado.falhas == []
 
     def test_so_o_mais_recente_nunca_vira_orfao(self, conn, data_root):
         # cenário real: se tem 2 .part, o mais antigo já devia ter sido promovido em

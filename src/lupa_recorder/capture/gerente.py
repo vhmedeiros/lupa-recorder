@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lupa_recorder.capture.supervisor import SourceSupervisor
-from lupa_recorder.catalog.recover import recuperar_orfaos
+from lupa_recorder.catalog.recover import registrar_recover, remuxar_orfaos
 from lupa_recorder.config import SourceConfig, SourceKind, Tier
 
 logger = logging.getLogger(__name__)
@@ -86,13 +86,23 @@ class GerenteDeFontes:
 
     # ── ciclo de vida de uma fonte ──
 
-    def _subir(self, fonte: SourceConfig) -> None:
-        resultado = recuperar_orfaos(self.catalog_conn, self.data_root, fonte.slug)
-        if resultado.recuperados or resultado.descartados:
+    async def _recuperar(self, slug: str) -> None:
+        """Recover antes de a fonte subir. O ffmpeg roda numa thread (não trava a vigilância dos
+        outros canais) e nenhuma falha aqui impede o canal de gravar."""
+        try:
+            itens = await asyncio.to_thread(remuxar_orfaos, self.data_root, slug)
+            resultado = registrar_recover(self.catalog_conn, slug, itens)
+        except Exception:
+            logger.exception("%s: recover falhou — o canal sobe assim mesmo", slug)
+            return
+        if resultado.recuperados or resultado.falhas:
             logger.info(
-                "%s: recover — %d recuperado(s), %d descartado(s)",
-                fonte.slug, len(resultado.recuperados), len(resultado.descartados),
+                "%s: recover — %d recuperado(s), %d com falha (arquivo mantido)",
+                slug, len(resultado.recuperados), len(resultado.falhas),
             )
+
+    async def _subir(self, fonte: SourceConfig) -> None:
+        await self._recuperar(fonte.slug)
         sup = self._criar(
             fonte,
             self.data_root,
@@ -138,15 +148,18 @@ class GerenteDeFontes:
                 if slug not in por_slug:
                     await self._parar(slug)
                     mudancas.removidas.append(slug)
+            subir: list[SourceConfig] = []
             for slug, fonte in por_slug.items():
                 atual = self._ativas.get(slug)
                 if atual is None:
-                    self._subir(fonte)
+                    subir.append(fonte)
                     mudancas.adicionadas.append(slug)
                 elif atual.fonte != fonte:
                     await self._parar(slug)
-                    self._subir(fonte)
+                    subir.append(fonte)
                     mudancas.alteradas.append(slug)
+            # juntos: o recover demorado de um canal não atrasa a gravação dos outros
+            await asyncio.gather(*(self._subir(fonte) for fonte in subir))
             return mudancas
 
     async def rodar(self, iniciais: list[SourceConfig], stop_event: asyncio.Event) -> None:

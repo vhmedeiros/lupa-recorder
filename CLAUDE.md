@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.0)
+## Mapa do código (0.3.1)
 
 | Módulo | Papel |
 |---|---|
@@ -34,7 +34,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
 | `capture/strategies/*.py` | O comando ffmpeg por origem: `hls`, `http_progressive`, `rtsp`, `youtube` (yt-dlp + deno), `v4l2` (placa HDMI, x264) |
 | `capture/gerente.py` | `GerenteDeFontes`: sobe/para/troca **um** canal sem tocar nos outros (`aplicar(novas)`) |
 | `capture/fatias.py` | Índice de quadros-chave → playlist em pedaços de ~6 s (`#EXT-X-BYTERANGE`) |
-| `catalog/*` | SQLite dos blocos (`db`, `models`), `recover` de `.part` órfão |
+| `catalog/*` | SQLite dos blocos (`db`, `models`), `recover` de `.part` órfão (nunca apaga o que falhou: mantém o `.part` ou renomeia para `.quarentena`) |
 | `retention/gc.py` | Limpeza por prazo (tier) e por pressão de disco |
 | `thumbs/*` | Miniaturas (sprites + VTT) dos canais de TV |
 | `http/*` | Servidor local `:8383` (127.0.0.1 + Tailscale): playlist do dia, blocos, resumo do dia, miniaturas, ao vivo; `auth.py` = assinatura HMAC (escopo `v1\n{fonte}\n{dia}\n{expira}`) |

@@ -2,6 +2,8 @@ import asyncio
 import signal
 import time
 
+import pytest
+
 from lupa_recorder.capture.policy import BackoffPolicy, FlappingTracker
 from lupa_recorder.capture.segments import pasta_do_dia
 from lupa_recorder.capture.supervisor import (
@@ -361,6 +363,38 @@ class TestRunForever:
         # parada externa), então só as duas primeiras contam.
         assert sup.tentativas == 2
         assert sup.estado == EstadoSupervisor.parado
+
+
+class TestNuncaDeixaFfmpegOrfao:
+    async def test_erro_na_vigilancia_mata_o_processo(self, tmp_path, monkeypatch):
+        processo = ProcessoFalso()
+        sup = _supervisor(data_root=tmp_path, launcher=LauncherFalso(lambda: processo))
+
+        async def quebra(*a):
+            raise RuntimeError("bug na vigilância")
+
+        monkeypatch.setattr(sup, "_monitorar", quebra)
+        with pytest.raises(RuntimeError):
+            await sup._ciclo(asyncio.Event())
+        assert processo.returncode is not None
+
+    async def test_cancelamento_mata_o_processo(self, tmp_path):
+        processo = ProcessoFalso()
+        sup = _supervisor(data_root=tmp_path, launcher=LauncherFalso(lambda: processo))
+        tarefa = asyncio.create_task(sup._ciclo(asyncio.Event()))
+        while sup.estado != EstadoSupervisor.rodando:
+            await asyncio.sleep(0)
+        tarefa.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tarefa
+        assert processo.returncode is not None
+
+    async def test_processo_que_morre_na_hora_do_sinal_nao_quebra(self, tmp_path):
+        class Sumiu(ProcessoFalso):
+            def send_signal(self, sig):
+                raise ProcessLookupError
+
+        await _supervisor(data_root=tmp_path)._matar(Sumiu())
 
 
 class TestIntegracaoComCatalogo:

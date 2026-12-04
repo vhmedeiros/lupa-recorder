@@ -478,7 +478,7 @@ def _comando_recover(args: argparse.Namespace) -> int:
             novos, ja_catalogados = reconstruir_catalogo_da_fonte(conn, cfg.agent.paths.data_root, fonte.slug)
             print(
                 f"{fonte.slug}: {len(resultado.recuperados)} recuperado(s), "
-                f"{len(resultado.descartados)} descartado(s), catálogo — {novos} novo(s), "
+                f"{len(resultado.falhas)} com falha (arquivo mantido), catálogo — {novos} novo(s), "
                 f"{ja_catalogados} já cadastrado(s)"
             )
     finally:

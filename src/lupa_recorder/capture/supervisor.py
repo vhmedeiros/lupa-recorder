@@ -239,7 +239,12 @@ class SourceSupervisor:
         try:
             motivo = await self._monitorar(processo, inicio, stop_event)
         finally:
-            await self.strategy.teardown()
+            # Vale também para erro inesperado ou cancelamento: sem isso o ffmpeg ficava vivo e o
+            # próximo ciclo subia um segundo (ou achava a placa ocupada).
+            try:
+                await self._matar(processo)
+            finally:
+                await self.strategy.teardown()
 
         return ResultadoCiclo(motivo=motivo, tentativas_desde_ultimo_sucesso=self.tentativas)
 
@@ -371,9 +376,11 @@ class SourceSupervisor:
     async def _matar(self, processo: ProcessoAsync) -> None:
         if processo.returncode is not None:
             return
-        processo.send_signal(signal.SIGTERM)
         try:
+            processo.send_signal(signal.SIGTERM)
             await asyncio.wait_for(processo.wait(), timeout=self.sigterm_grace_s)
+        except ProcessLookupError:
+            return  # morreu sozinho entre a checagem e o sinal
         except TimeoutError:
             # achado de campo (Bloomberg, TV Cultura): SIGTERM sozinho não mata um
             # ffmpeg preso em loop de reconexão morto — precisa escalar.
