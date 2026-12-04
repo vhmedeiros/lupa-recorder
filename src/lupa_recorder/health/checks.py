@@ -13,6 +13,7 @@ import json
 import shutil
 import socket
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -262,6 +263,22 @@ def checar_escrita(cfg: Config | None) -> list[Checagem]:
     return out
 
 
+def checar_sobras(cfg: Config | None, agora: float | None = None) -> list[Checagem]:
+    """`.part`/`.remux` com mais de 1 dia: sobra de recuperação interrompida ou de canal parado.
+    Só avisa — o `recover` do próximo boot trata o `.part`; apagar à mão é decisão do operador."""
+    if cfg is None or not cfg.agent.paths.data_root.is_dir():
+        return []
+    limite = (agora or time.time()) - 24 * 3600
+    sobras = [
+        p for p in cfg.agent.paths.data_root.glob("*/*/*")
+        if p.name.endswith((".part", ".remux")) and p.stat().st_mtime < limite
+    ]
+    if not sobras:
+        return [Checagem("sobras no acervo", Status.ok, "nenhum .part/.remux com mais de 1 dia")]
+    return [Checagem("sobras no acervo", Status.aviso,
+                     f"{len(sobras)} .part/.remux com mais de 1 dia (ex.: {sobras[0].name})")]
+
+
 def checar_porta_http(cfg: Config | None) -> Checagem:
     if cfg is None:
         return Checagem("porta HTTP", Status.aviso, "config não carregou")
@@ -342,6 +359,7 @@ def rodar_todas(
     out.extend(checar_config(cfg, erro_carga_config))
     out.extend(checar_placas_captura(cfg))
     out.extend(checar_escrita(cfg))
+    out.extend(checar_sobras(cfg))
     out.append(checar_porta_http(cfg))
     if incluir_rede:
         out.append(checar_dns())

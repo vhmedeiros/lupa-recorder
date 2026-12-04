@@ -282,3 +282,20 @@ class TestReconstruirCatalogoDaFonte:
         assert novos == 3
         assert len(listar_segmentos(conn2, source_slug="tv-cultura")) == 3
         conn2.close()
+
+
+def test_orfao_vazio_recusado_e_apagado_nao_vai_para_a_quarentena(tmp_path):
+    """Decisão de 04/12/2026: os 11 arquivos da quarentena do gravador eram todos vazios."""
+    from lupa_recorder.catalog.recover import RemuxError, remuxar_orfaos
+
+    pasta = tmp_path / "radio-x" / "2026-12-04"
+    pasta.mkdir(parents=True)
+    (pasta / "100000.ts.part").write_bytes(b"")
+    (pasta / "100400.ts.part").write_bytes(b"lixo")
+
+    def recusa(orfao):
+        raise RemuxError("invalid data")
+
+    itens = remuxar_orfaos(tmp_path, "radio-x", remuxer=recusa)
+    assert sorted(p.name for p in pasta.iterdir()) == ["100400.ts.part.quarentena"]
+    assert sorted(i.erro.split(" — ")[-1] for i in itens) == ["arquivo em quarentena", "arquivo vazio, apagado"]

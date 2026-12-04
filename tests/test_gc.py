@@ -302,3 +302,106 @@ class TestExecutarLoop:
         )
 
         assert chamadas["n"] == 2
+
+
+# ── limpeza do resto (0.3.7, achado de 04/12/2026) ────────────────────────────
+
+
+class TestLimpezaDoResto:
+    def test_partial_segue_o_prazo_do_canal(self, tmp_path):
+        conn = _conn(tmp_path)
+        for dias in (6, 1):
+            seg = _seg(tmp_path, "radio-x", dias)
+            seg.state = SegmentState.partial
+            _criar_arquivo_do_segmento(seg)
+            inserir_segmento(conn, seg)
+        apagados = purgar_expirados_por_idade(conn, {"radio-x": Tier.standard}, AGORA)
+        assert [s.started_at for s in apagados] == [(AGORA - timedelta(days=6)).isoformat()]
+
+    def test_canal_fora_da_configuracao_usa_o_maior_prazo(self, tmp_path):
+        conn = _conn(tmp_path)
+        for dias in (8, 6):
+            seg = _seg(tmp_path, "removido", dias)
+            _criar_arquivo_do_segmento(seg)
+            inserir_segmento(conn, seg)
+        apagados = purgar_expirados_por_idade(conn, {}, AGORA)
+        assert len(apagados) == 1 and apagados[0].started_at == (AGORA - timedelta(days=8)).isoformat()
+
+    def test_pressao_sacrifica_canal_removido_primeiro(self, tmp_path):
+        conn = _conn(tmp_path)
+        for slug, dias in (("radio-x", 4), ("removido", 1)):
+            seg = _seg(tmp_path, slug, dias)
+            _criar_arquivo_do_segmento(seg)
+            inserir_segmento(conn, seg)
+        apagados = purgar_por_pressao(conn, {"radio-x": Tier.background}, 1000, AGORA)
+        assert [s.source_slug for s in apagados] == ["removido"]
+
+    def test_arquivo_que_nao_sai_nao_para_os_outros(self, tmp_path, monkeypatch):
+        conn = _conn(tmp_path)
+        for dias in (9, 8):
+            seg = _seg(tmp_path, "radio-x", dias)
+            _criar_arquivo_do_segmento(seg)
+            inserir_segmento(conn, seg)
+        original = Path.unlink
+
+        def unlink_falha_no_9(self, *a, **k):
+            if self.name == "9.ts":
+                raise PermissionError("sem permissão")
+            return original(self, *a, **k)
+
+        monkeypatch.setattr(Path, "unlink", unlink_falha_no_9)
+        apagados = purgar_expirados_por_idade(conn, {"radio-x": Tier.standard}, AGORA)
+        assert [Path(s.path).name for s in apagados] == ["8.ts"]
+        estados = {Path(s.path).name: s.state for s in listar_segmentos(conn)}
+        assert estados == {"9.ts": SegmentState.ready, "8.ts": SegmentState.purged}
+
+
+def test_quarentena_vazia_sai_na_hora_e_cheia_com_7_dias(tmp_path):
+    import os
+
+    from lupa_recorder.retention.gc import limpar_arquivos
+
+    pasta = tmp_path / "acervo" / "radio-x" / "2026-08-20"
+    pasta.mkdir(parents=True)
+    vazio = pasta / "100000.ts.part.quarentena"
+    vazio.write_bytes(b"")
+    nova, velha = pasta / "100400.ts.part.quarentena", pasta / "100800.ts.part.quarentena"
+    nova.write_bytes(b"x")
+    velha.write_bytes(b"x")
+    oito_dias = (AGORA - timedelta(days=8)).timestamp()
+    os.utime(velha, (oito_dias, oito_dias))
+    (pasta / "101200.ts").write_bytes(b"gravacao")
+
+    r = limpar_arquivos(tmp_path / "acervo", None, {}, AGORA)
+    assert r.quarentena == 2
+    assert sorted(p.name for p in pasta.iterdir()) == ["100400.ts.part.quarentena", "101200.ts"]
+
+
+def test_miniaturas_saem_com_o_dia(tmp_path):
+    from lupa_recorder.retention.gc import limpar_arquivos
+
+    thumbs = tmp_path / "sistema" / "thumbs"
+    for slug, dia in (("tv-a", "2026-08-22"), ("tv-a", "2026-08-23"), ("tv-a", "2026-08-28"),
+                      ("removida", "2026-08-20"), ("removida", "2026-08-21")):
+        (thumbs / slug / dia / "sprites").mkdir(parents=True)
+        (thumbs / slug / dia / "sprites" / "10.jpg").write_bytes(b"x")
+    (thumbs / "tv-a" / "nao-e-dia").mkdir()
+
+    # tv-a: 5 dias → 23/08 ainda tem bloco no prazo (23:56 + 5 d > 28/08 12:00); removida: 7 dias
+    r = limpar_arquivos(tmp_path / "acervo", tmp_path / "sistema", {"tv-a": Tier.standard}, AGORA)
+    assert r.dias_de_miniaturas == 2
+    assert sorted(p.name for p in (thumbs / "tv-a").iterdir()) == ["2026-08-23", "2026-08-28", "nao-e-dia"]
+    assert [p.name for p in (thumbs / "removida").iterdir()] == ["2026-08-21"]
+
+
+def test_eventos_com_mais_de_30_dias_saem(tmp_path):
+    from lupa_recorder.catalog.models import Event, registrar_evento
+    from lupa_recorder.retention.gc import apagar_eventos_antigos
+
+    conn = _conn(tmp_path)
+    registrar_evento(conn, Event(kind="restart", message="velho"))
+    registrar_evento(conn, Event(kind="restart", message="novo"))
+    conn.execute("UPDATE event SET created_at = '2026-07-01T10:00:00.000Z' WHERE message = 'velho'")
+    from datetime import UTC
+    assert apagar_eventos_antigos(conn, datetime(2026, 8, 28, 12, tzinfo=UTC)) == 1
+    assert [e.message for e in listar_eventos(conn)] == ["novo"]
