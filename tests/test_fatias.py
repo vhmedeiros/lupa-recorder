@@ -93,3 +93,14 @@ async def test_preenchimento_indexa_pendentes_e_nao_repete_falha(tmp_path, monke
     assert fatias["10:00:00"] == "[[0,0.0]]"  # falhou: marca "inteiro" e não tenta de novo
     assert {c[1] for c in chamadas} == {True}
     conn.close()
+
+
+async def test_pedido_de_parada_nao_espera_o_intervalo(tmp_path):
+    """Achado de 04/12/2026: a espera de 60 s sem olhar o pedido segurava a parada do gravador."""
+    conn = conectar(tmp_path / "c.sqlite3")
+    parar = asyncio.Event()
+    tarefa = asyncio.ensure_future(preencher_pendentes(conn, set(), parar, intervalo_s=60))
+    await asyncio.sleep(0.05)
+    parar.set()
+    await asyncio.wait_for(tarefa, timeout=1)
+    conn.close()
