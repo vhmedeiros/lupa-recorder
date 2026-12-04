@@ -1,93 +1,557 @@
 # lupa-recorder
 
-Gravador autônomo de TV/rádio da plataforma **Lupa**. Roda em máquinas espalhadas pelo Brasil,
-grava canais de TV/rádio 24h/dia a partir de fontes de rede (HLS, HTTP progressivo, RTSP, YouTube —
-DVB entra depois), gerencia os próprios discos, gera miniaturas e serve o acervo por HTTP local.
-**Sem nenhuma dependência da Lupa (Django) em runtime** — grava dias a fio com a plataforma
-offline; ela é só observadora/coordenadora.
+Programa que **grava TV e rádio 24 horas por dia** para a plataforma
+[Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
+delas e corta os clipes pedidos no Estúdio.
 
-Python 3.11+, sem Django, sem Postgres — repo deliberadamente separado da Lupa (roda em dezenas de
-máquinas com ciclo de release próprio, precisa ser leve).
+> **Estado:** ✅ em produção. Versão **0.3.0**.
 
-> ### 📚 Plano e roadmap completos vivem no monorepo da Lupa
->
-> Este repo nasce a partir do planejamento em
-> [`Lupa/docs/gravacao-tv-radio/`](https://github.com/vhmedeiros/Lupa/tree/main/docs/gravacao-tv-radio)
-> — `PLANO-GRAVACAO-TV-RADIO.md` (o plano completo), `roadmap.md` (status por fase),
-> `fase1-gravador-autonomo.md` (o checklist desta fase, sub-etapa por sub-etapa), `issues.md`
-> (decisões e riscos em aberto) e `comandos.md` (cheatsheet de campo da Fase 0). Este README trata
-> só de instalação e operação deste repo — não duplica o plano.
+Este repositório tem **dois programas**:
 
-> ### 🗺️ Como tudo funciona hoje (gravador + Estúdio + tela Gravadores)
->
-> [`Lupa/docs/gravacao-tv-radio/sistema-hoje.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/sistema-hoje.md)
-> — arquitetura, fluxo ponta a ponta, roteiros de operação, diagnóstico e histórico de versões.
-> O mapa dos módulos deste repo está no [`CLAUDE.md`](CLAUDE.md).
->
-> ### 🪟 Lupa Leitor (`lupa-leitor`) — produto próprio neste repo
->
-> Para os gravadores **Windows** do sistema legado SMI: **só lê** o que o legado grava e entrega à
-> Lupa (Estúdio, clipes, heartbeat), sem alterar nada dele. **Em produção na BOV06 e na SPO08
-> (0.1.4).** Ver [`docs/leitor.md`](docs/leitor.md).
+| Programa | O que faz | Onde roda | Versão | Documento |
+|---|---|---|---|---|
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.0 | este README |
+| **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.4 | [`docs/leitor.md`](docs/leitor.md) |
 
-## Status
+> **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
+> [`sistema-hoje.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/sistema-hoje.md),
+> no repositório da Lupa.
 
-🟡 Fase 1 em fechamento — **código de todas as sub-etapas de rede pronto** (0, 1.1, 1.2, 1.4, 1.5,
-1.6, 1.7, 1.8). O servidor de casa gravou 44 dias seguidos (31/08 → 14/10/2026) com 99,8% de
-disponibilidade — 72h (C12) e virada de meia-noite (C8) aprovados. A 0.2.0 corrige os achados
-dessa rodada (YouTube com deno, uv + versões fixas, journal persistente, duração medida na
-captura) e já roda no servidor de casa. A 0.2.1 (MVP de 20/12) traz a **placa de captura HDMI**
-(`protocol=v4l2`, encode x264), o **ao vivo** por canal (`/v1/live/<fonte>/index.m3u8`, ~6–10 s de
-atraso, abre no VLC), o resumo do dia (`/v1/day`) e URLs relativas (para o repasse da Lupa).
-A 0.2.2 manda **heartbeat** à Lupa (seção `[lupa]` no `agent.toml`). A 0.2.3 entrega a
-playlist do dia em **pedaços de ~6 s** (`#EXT-X-BYTERANGE` sobre o mesmo `.ts`, cortes em
-quadro-chave indexados por `ffprobe`): o Estúdio começa a tocar e navega baixando ~1,5 MB por
-vez, não o segmento de 4 min inteiro. A 0.2.4 **corta os clipes pedidos no Estúdio**: pega o
-pedido na Lupa, corta com `-c copy` (MP4 na TV, M4A/MP3 no rádio), tira a capa e sobe direto
-no R2 por URL pré-assinada (`sync/clipes.py`). A 0.2.5 corrige o **tamanho do clipe**: o
-começo vai no `inpoint` da lista do concat (somado ao relógio do `.ts`), não em `-ss` — antes o
-MP4 levava tudo desde o começo do segmento de 4 min (2min43s de TV pesava 104 MB, agora ~43 MB).
-A **0.3.0** recebe a **configuração da Lupa** (tela Gravadores → "Gerenciar pela Lupa"):
-`sync/config_remota.py` baixa `/api/recorders/me/config` a cada 30 s, valida com as mesmas
-regras do `channels.yaml`, regrava o arquivo (o anterior vira `channels.yaml.anterior`) e o
-`capture/gerente.py` aplica **só a diferença** — trocar o link de uma rádio reinicia só ela, os
-outros canais seguem gravando. Config inválida não é aplicada (o erro aparece na Lupa). Sem a
-gerência ligada, nada muda: o YAML local manda. DVB (1.3) adiado sem previsão (GRV-01). 318 testes.
-Ver
-[`fase1-gravador-autonomo.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/fase1-gravador-autonomo.md)
-pro checklist completo.
+## Sumário
 
-- `lupa-recorder run` — grava as fontes do `channels.yaml` **e** sobe o HTTP local
-  (`http://127.0.0.1:8383/v1/` + IP da tailnet: playlist sintética, segmentos com Range,
-  miniaturas). Recusa iniciar se o relógio estiver > 2s fora (`--ignorar-relogio` de escape).
-- Ao vivo de um canal no VLC: `echo "http://<ip-tailnet>:8383$(sudo python3 packaging/sign-url.py live <fonte>)"`
-  (o `run` também imprime o link de cada fonte no boot: `journalctl -u lupa-recorder | grep 'ao vivo'`).
-- `lupa-recorder doctor` — checa as pré-condições da máquina (`--json`, `--sem-rede`); grava o
-  resultado no catálogo (o timer systemd roda de 15 em 15 min).
-- `lupa-recorder bench` — mede a capacidade da máquina → `{system_root}/bench.json`.
-- `packaging/` — `bootstrap.sh` (prepara o Debian), `install-release.sh` (layout versionado +
-  symlink `current`), unidades systemd. Ver
-  [`requisitos-hardware.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/requisitos-hardware.md).
+1. [Em linguagem simples](#1-em-linguagem-simples)
+2. [Como funciona](#2-como-funciona)
+3. [De onde ele grava](#3-de-onde-ele-grava)
+4. [Requisitos](#4-requisitos)
+5. [Instalar do zero](#5-instalar-do-zero)
+6. [Atualizar e voltar versão](#6-atualizar-e-voltar-versão)
+7. [Configuração](#7-configuração)
+8. [Cadastrar e mudar canais](#8-cadastrar-e-mudar-canais)
+9. [Operação do dia a dia](#9-operação-do-dia-a-dia)
+10. [Espaço em disco e limpeza](#10-espaço-em-disco-e-limpeza)
+11. [Corte de clipes](#11-corte-de-clipes)
+12. [Capacidade](#12-capacidade)
+13. [Quando algo dá errado](#13-quando-algo-dá-errado)
+14. [Segurança](#14-segurança)
+15. [API](#15-api)
+16. [O código](#16-o-código)
+17. [Desenvolver](#17-desenvolver)
+18. [Limites conhecidos](#18-limites-conhecidos)
+19. [Histórico](#19-histórico)
 
-## Setup de desenvolvimento
+---
 
-Tudo pelo [uv](https://docs.astral.sh/uv/) — sem `pip`/`venv` à mão. O Python (`.python-version`),
-as dependências diretas (`==` no `pyproject.toml`) e as transitivas (`uv.lock`) têm versão exata.
+## 1. Em linguagem simples
+
+1. A máquina grava cada canal sem parar, em **blocos** de 4 minutos.
+2. O funcionário abre o **Estúdio** na Lupa e assiste a qualquer momento do dia.
+3. Ele marca um trecho e pede um clipe.
+4. Esta máquina corta o trecho e envia o arquivo.
+5. O clipe chega ao cliente pelo portal, por e-mail e por WhatsApp.
+
+**Se a Lupa ou a internet cair, a máquina continua ligada.** Sem a Lupa, a gravação segue normal. Sem
+internet, param os canais que vêm dela; a placa HDMI continua.
+
+## 2. Como funciona
+
+```mermaid
+graph LR
+    subgraph M["Máquina gravadora"]
+        F["Canais<br/>internet · YouTube · placa HDMI"] --> S["Um ffmpeg por canal,<br/>vigiado"]
+        S --> D[("Blocos de 4 min<br/>no HD")]
+        S --> V["Ao vivo<br/>(memória)"]
+        D --> H["Servidor de vídeo :8383"]
+        V --> H
+        D --> C["Corte de clipes"]
+    end
+    L["Lupa (VM1)"]
+    E["Estúdio"]
+    A["Arquivo do clipe<br/>(VM1 ou R2)"]
+    M -- "estado · configuração · pedidos" --> L
+    E -- "vídeo, pela VM1 e Tailscale" --> H
+    C --> A
+```
+
+Quem chama a Lupa é **sempre a máquina**:
+
+| A cada | O que ela faz |
+|---|---|
+| 60 s | Conta como está (heartbeat) |
+| 30 s | Pergunta se a configuração dos canais mudou |
+| 5 s | Pergunta se há clipe para cortar |
+
+O caminho contrário só existe para o **vídeo do Estúdio**. Ele chega pela Tailscale, com endereço
+assinado. Nenhuma porta precisa ser aberta no roteador.
+
+### O que acontece quando dá problema
+
+| Situação | O que o programa faz |
+|---|---|
+| Um canal cai | Reinicia só ele, esperando cada vez mais (até 60 s) |
+| Um canal trava sem cair | Após 90 s sem gravar nada, reinicia só ele |
+| Um canal cai mais de 6 vezes em 1 h | Marca como instável (*flapping*) e continua tentando |
+| A live do YouTube ainda não começou | Continua tentando, com uma linha de log por vez |
+| O programa cai | O systemd o liga de novo em 5 s |
+| Acaba a luz | Ao voltar, recupera os blocos incompletos e retoma |
+| O catálogo se perde | É refeito pelos nomes dos arquivos (`recover`) |
+| O disco enche | Apaga os blocos mais antigos e menos importantes (seção 10) |
+| A Lupa manda configuração errada | Não aplica nada; o erro aparece na Lupa |
+| O relógio está mais de 2 s errado | Não começa a gravar, para não gravar com a hora errada |
+
+A regra do projeto não é "nunca falhar". É **perceber a falha e voltar sozinho**.
+
+## 3. De onde ele grava
+
+| `protocol` | Origem | Como grava | Cuidado |
+|---|---|---|---|
+| `hls` | Vídeo ou áudio da internet (`.m3u8`) | cópia | Nunca usar `-reconnect*`: trava o ffmpeg |
+| `http` | Rádio da internet | cópia | — |
+| `rtsp` | Câmera ou encoder | cópia | Ainda sem teste com fonte real |
+| `youtube` | Live do YouTube | cópia | Use o link `/@canal/live`; reinicia a cada 3 h |
+| `v4l2` | Placa de captura HDMI | recomprime (x264) | O canal é escolhido no aparelho ligado à placa |
+
+**Cópia** guarda o sinal como veio e quase não usa processador. A placa HDMI entrega vídeo bruto, por
+isso precisa recomprimir.
+
+TV aberta por antena (DVB) foi **adiada**: ver GRV-01 nas
+[decisões](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/issues.md).
+
+## 4. Requisitos
+
+| Item | Precisa |
+|---|---|
+| Sistema | Debian 12 |
+| Processador | Qualquer um dos últimos 10 anos para canais de internet; a placa HDMI pede bem mais (seção 12) |
+| Memória | 8 GB |
+| Disco do sistema | SSD de 120 GB ou mais |
+| Disco da gravação | HD comum de 1 TB ou mais, **só para isso** |
+| Rede | Cabo, e acesso à Tailscale da Lupa |
+
+⚠️ **Não grave no SSD.** A escrita contínua desgasta um SSD comum em menos de um ano.
+
+Detalhes de compra:
+[`requisitos-hardware.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/requisitos-hardware.md).
+
+## 5. Instalar do zero
+
+### 5.1 Preparar o disco da gravação
+
+⚠️ **O `mkfs` apaga o disco inteiro.** Confira o nome duas vezes. Troque `/dev/sdX` pelo disco certo.
 
 ```bash
-uv sync                      # cria .venv com Python 3.11.18 + deps de dev, idêntico ao lock
-uv run pytest
+lsblk
+sudo mkfs.ext4 -L acervo /dev/sdX
+sudo mkdir -p /mnt/acervo
+echo "UUID=$(sudo blkid -s UUID -o value /dev/sdX) /mnt/acervo ext4 noatime 0 2" | sudo tee -a /etc/fstab
+sudo systemctl daemon-reload
+sudo mount /mnt/acervo
+df -h /mnt/acervo
+```
+
+### 5.2 Baixar o código
+
+O repositório é privado. Use uma chave só desta máquina e **só de leitura** (*deploy key*):
+
+```bash
+sudo apt install -y git curl
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+ssh-keygen -t ed25519 -f ~/.ssh/lupa_recorder -N "" -C "$(hostname)"
+cat >> ~/.ssh/config <<'EOF'
+Host github-recorder
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/lupa_recorder
+    IdentitiesOnly yes
+EOF
+chmod 600 ~/.ssh/config
+cat ~/.ssh/lupa_recorder.pub
+```
+
+Cole a linha no GitHub, em **Settings → Deploy keys**, com "Allow write access" **desmarcado**. Depois:
+
+```bash
+cd ~
+git clone git@github-recorder:vhmedeiros/lupa-recorder.git
+cd lupa-recorder
+```
+
+Na primeira conexão, só digite `yes` se o código for `SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU`.
+
+### 5.3 Preparar a máquina
+
+```bash
+sudo ./packaging/bootstrap.sh
+sudo tailscale up
+```
+
+Pode rodar o `bootstrap.sh` de novo sem medo. Ele **nunca formata disco**. Ele:
+
+1. instala ffmpeg, chrony (relógio), Tailscale e o `uv` em versão exata;
+2. cria o usuário `lupa`, sem login;
+3. confere se `/mnt/acervo` está montado;
+4. cria as pastas e limita o tamanho dos logs;
+5. registra os serviços e a checagem a cada 15 min.
+
+### 5.4 Configurar
+
+```bash
+openssl rand -hex 32     # segredo do vídeo: copie
+sudo cp agent.toml.example /var/lib/lupa-recorder/agent.toml
+sudo cp channels.yaml.example /var/lib/lupa-recorder/channels.yaml
+sudo nano /var/lib/lupa-recorder/agent.toml
+sudo nano /var/lib/lupa-recorder/channels.yaml
+sudo chown lupa:lupa /var/lib/lupa-recorder/agent.toml /var/lib/lupa-recorder/channels.yaml
+sudo chmod 600 /var/lib/lupa-recorder/agent.toml
+```
+
+- Em `agent.toml`: o nome da máquina e o segredo.
+- Em `channels.yaml`: os canais. Apague os de exemplo que não usar, mas **deixe pelo menos um**. Sem
+  nenhum, o programa não liga.
+
+### 5.5 Instalar e ligar
+
+```bash
+sudo lupa-recorder-install-release 0.3.0 ~/lupa-recorder
+sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
+sudo systemctl enable --now lupa-recorder
+sudo journalctl -u lupa-recorder -f
+```
+
+**Certo:** o `doctor` sem nenhum ❌ (o ⚠️ de DVB é normal) e `iniciando <canal>` no log.
+
+### 5.6 Ligar à Lupa
+
+1. Na Lupa, **Gravadores → Novo gravador**. Cole o segredo em "Segredo do vídeo".
+2. Copie a chave. Ela aparece **uma única vez**.
+3. Na máquina, preencha a seção `[lupa]` do `agent.toml` e reinicie.
+4. Crie a rota `/rec/<nome>/` na VM1
+   ([passo a passo](https://github.com/vhmedeiros/Lupa/blob/main/docs/deploy.md)).
+5. Quando a máquina ficar online, ligue **Gerenciar pela Lupa**.
+
+### 5.7 Na BIOS
+
+Ative **Restore on AC Power Loss = Power On**. Sem isso, a máquina não liga sozinha depois de faltar luz.
+
+### Onde fica cada coisa
+
+| Caminho | O que é |
+|---|---|
+| `/opt/lupa-recorder/releases/<versão>` | versões instaladas |
+| `/opt/lupa-recorder/current` | atalho para a versão em uso |
+| `/var/lib/lupa-recorder/agent.toml` | configuração e segredos. **Não apague** |
+| `/var/lib/lupa-recorder/channels.yaml` | canais (`.anterior` é a versão de antes) |
+| `/var/lib/lupa-recorder/catalog.sqlite3` | catálogo dos blocos |
+| `/var/lib/lupa-recorder/thumbs/` | miniaturas |
+| `/mnt/acervo/lupa-recorder/<canal>/<AAAA-MM-DD>/HHMMSS.ts` | blocos (`.part` = sendo gravado) |
+| `/run/lupa-recorder/live` | ao vivo, em memória |
+
+## 6. Atualizar e voltar versão
+
+⚠️ Atualizar **interrompe a gravação por alguns segundos**. Evite horário de jornal.
+
+```bash
+cd ~/lupa-recorder && git checkout main && git pull
+sudo lupa-recorder-install-release <versão> ~/lupa-recorder --restart
+/opt/lupa-recorder/current/bin/lupa-recorder --version
+sudo journalctl -u lupa-recorder -n 40 --no-pager
+```
+
+`<versão>` é o número no `pyproject.toml`. Se não bater, o instalador não troca a versão em uso.
+Se a release mudou o `packaging/` (serviços do systemd), rode antes `sudo ./packaging/bootstrap.sh`.
+
+**Voltar** para uma versão que ainda está na máquina:
+
+```bash
+ls /opt/lupa-recorder/releases
+sudo ln -sfn releases/<versão> /opt/lupa-recorder/current
+sudo systemctl restart lupa-recorder
+```
+
+## 7. Configuração
+
+### `agent.toml` (a máquina)
+
+Depois de mudar: `sudo systemctl restart lupa-recorder`.
+
+| Seção | Campo | Padrão | Uso |
+|---|---|---|---|
+| `[agent]` | `name` | obrigatório | nome da máquina |
+| `[paths]` | `data_root` | obrigatório | gravações (HD) |
+| `[paths]` | `system_root` | obrigatório | catálogo e miniaturas (SSD) |
+| `[paths]` | `live_root` | `/run/lupa-recorder/live` | ao vivo |
+| `[retention]` | `watermark_high_data` / `watermark_low_data` | `0.85` / `0.70` | começa a apagar em 85% e para em 70% |
+| `[security]` | `hmac_secret` | obrigatório | segredo do vídeo, o mesmo da Lupa |
+| `[http]` | `port` | `8383` | porta do vídeo |
+| `[http]` | `bind_tailnet` / `tailnet_ip` | `true` / automático | escutar na Tailscale |
+| `[lupa]` | `url`, `recorder_key` | vazio | conversa com a Lupa; sem a seção, só grava |
+| `[lupa]` | `intervalo_heartbeat_s` | `60` | de 15 a 600 |
+
+### `channels.yaml` (os canais)
+
+Com **Gerenciar pela Lupa** ligado, a Lupa escreve este arquivo. **Não o edite à mão.**
+
+| Campo | Padrão | Uso |
+|---|---|---|
+| `id`, `slug` | obrigatórios | número e nome curto, sem repetir |
+| `kind` | obrigatório | `tv` ou `radio` |
+| `protocol` | obrigatório | ver a seção 3 |
+| `url` | — | link (não vale para a placa) |
+| `url_resolver` | `static` | `static` (link fixo), `yt_dlp` (YouTube) ou `http_refresh` (link que muda) |
+| `quality_profile` | — | qualidade do YouTube, por exemplo `480p` |
+| `url_refresh_url`, `url_refresh_json_path`, `refresh_interval_seconds` | —, `url`, `2400` | só `http_refresh` |
+| `archive_profile` | `copy` | `copy`; na placa, `x264-720p` ou `x264-480p` |
+| `tier` | `standard` | quantos dias guardar (seção 10) |
+| `segment_seconds` | `240` | tamanho do bloco; precisa dividir 3600 sem sobra |
+| `thumbnails` | `false` | miniaturas (só TV) |
+| `live` | `true` | ao vivo |
+| `transcribable` | `false` | reservado |
+| `video_device`, `audio_device` | — | só placa |
+| `input_format`, `video_size`, `framerate` | `mjpeg`, `1280x720`, `30` | só placa |
+
+Na placa, use o caminho `/dev/v4l/by-path/...`: placas iguais têm o mesmo nome nos outros caminhos.
+
+## 8. Cadastrar e mudar canais
+
+**Pela Lupa (recomendado):** Gravadores → a máquina → **Novo canal** ou **Editar**. Em até 30 s a
+máquina aplica a mudança e **reinicia só aquele canal**.
+
+**À mão** (gerência desligada): edite o `channels.yaml` e reinicie o serviço. Todos os canais reiniciam.
+
+Antes, teste o link:
+
+```bash
+/opt/lupa-recorder/current/bin/lupa-recorder probe "https://link-do-canal"
+```
+
+Ele diz se o link funciona, quantos GB por dia vai gastar e sugere o cadastro.
+
+## 9. Operação do dia a dia
+
+Para encurtar os comandos: `LR=/opt/lupa-recorder/current/bin/lupa-recorder`
+
+| Quero | Comando |
+|---|---|
+| Ver se está ligado | `systemctl status lupa-recorder` |
+| Acompanhar | `sudo journalctl -u lupa-recorder -f` |
+| Ver blocos e eventos de cada canal | `sudo -u lupa $LR status` |
+| Checar a máquina | `sudo -u lupa $LR doctor` |
+| Testar um link | `$LR probe "<link>"` |
+| Medir a máquina | `sudo -u lupa $LR bench --segundos 60` |
+| Refazer o catálogo (serviço parado) | `sudo -u lupa $LR recover` |
+| Reiniciar | `sudo systemctl restart lupa-recorder` |
+| Parar / ligar | `sudo systemctl stop lupa-recorder` / `sudo systemctl start lupa-recorder` |
+| Espaço no disco | `df -h /mnt/acervo` |
+| Espaço por canal | `sudo du -sh /mnt/acervo/lupa-recorder/*` |
+
+**Assistir ao vivo no VLC** (link de 24 h; rode na pasta do código):
+
+```bash
+echo "http://$(tailscale ip -4):8383$(sudo python3 packaging/sign-url.py live <canal>)"
+```
+
+Ao ligar, o programa também escreve no log os links de cada canal:
+`sudo journalctl -u lupa-recorder | grep 'ao vivo  ('`
+
+### O que o `doctor` confere
+
+| Checagem | Vira ❌ quando |
+|---|---|
+| ffmpeg e ffprobe | não estão instalados |
+| yt-dlp e deno | faltam e há canal do YouTube (yt-dlp com mais de 60 dias: ⚠️) |
+| Relógio | está mais de 2 s errado |
+| Configuração | há erro nos arquivos |
+| Discos | não existem, não aceitam escrita ou têm menos de 1 GB livre |
+| Placas HDMI | desconectadas, ou dois canais na mesma placa |
+| Porta, DNS e Tailscale | só avisam (⚠️) |
+
+## 10. Espaço em disco e limpeza
+
+A cada 5 min, a limpeza faz duas coisas.
+
+**1. Apaga o que venceu**, mesmo com disco sobrando:
+
+| `tier` | Guarda | Se faltar espaço |
+|---|---|---|
+| `critical` | 7 dias | é o último a ser apagado |
+| `standard` | 5 dias | o segundo |
+| `background` | 2 dias | o primeiro |
+
+**2. Se o disco da gravação passar de 85%**, apaga até voltar a 70%, do mais antigo para o mais novo.
+
+Blocos usados por um clipe em corte ficam protegidos. **Não apague blocos à mão.**
+
+| Canal | GB por dia | 5 dias |
+|---|---|---|
+| Rádio | 1,4 | 7 GB |
+| TV 480p/576p | cerca de 16 | 80 GB |
+| TV 720p | cerca de 32 | 160 GB |
+| Placa HDMI (`x264-720p`) | cerca de 24 | 120 GB |
+
+## 11. Corte de clipes
+
+1. Pega o pedido na Lupa e acha os blocos do trecho.
+2. Se o fim ainda está sendo gravado, espera o bloco fechar (até 6 min).
+3. Corta **sem recomprimir**: TV em MP4 com capa; rádio em M4A ou MP3.
+4. Envia para o disco da VM1 ou para o R2, conforme a Lupa.
+5. Avisa a Lupa. Se falhar, o motivo aparece no Estúdio.
+
+- **Precisão:** o som começa no ponto marcado. A imagem começa no quadro-chave seguinte (até 2 s na placa).
+- **Buraco na gravação** de mais de 10 s: o pedido é recusado.
+
+## 12. Capacidade
+
+Medido no servidor de casa (i9-11900F, 16 GB). **Em outra máquina, meça com `bench`.**
+
+| Medida | Resultado |
+|---|---|
+| 7 canais de internet juntos | carga de 0,46 (quase nada) |
+| 1 placa HDMI em 720p | cerca de 1,45 núcleo |
+| 10 placas HDMI | cerca de 15 núcleos: exige placa de vídeo que recomprima (GRV-09) |
+| HD da gravação | 150 MB/s, muito acima do necessário |
+
+Todos os números: [`bench.md`](bench.md).
+
+## 13. Quando algo dá errado
+
+| Sintoma | Causa provável | O que fazer |
+|---|---|---|
+| Não liga: `relógio fora de sincronia` | relógio errado | `chronyc tracking`; esperar acertar |
+| Não liga: `nenhuma fonte cadastrada` | `channels.yaml` vazio | cadastrar um canal |
+| Não liga: `data_root ... não existe` | HD não montado | `sudo mount -a`; conferir o `/etc/fstab` |
+| Canal reinicia sem parar | link caiu ou mudou | `probe`; trocar o link |
+| TV do YouTube parou | live trocou de endereço, ou yt-dlp velho | usar `/@canal/live`; atualizar |
+| YouTube: "live event will begin" | a live não começou | esperado |
+| `placa ... não existe` | solta ou em outra porta USB | recolocar; conferir `ls /dev/v4l/by-path/` |
+| Placa ocupada | outro programa usando | a placa só abre para um por vez |
+| "Sem contato" na Lupa | sem internet, desligada ou chave errada | `doctor`; conferir `[lupa]` |
+| "Lupa · erro" | configuração recusada | ler a mensagem e corrigir o canal |
+| Tela preta no Estúdio | rota `/rec/` ausente, ou Tailscale caída | `tailscale status`; conferir a rota na VM1 |
+| Erro 403 no vídeo | segredo diferente ou relógio errado | comparar o segredo com o da Lupa |
+| Erro 409 no vídeo | não há gravação naquele dia | esperado |
+| Clipe "Falhou" | buraco, ou bloco já apagado | o motivo está no Estúdio |
+| Disco enchendo | canais demais para o HD | baixar o `tier`, tirar canal ou trocar o HD |
+| `Permission denied (publickey)` | `git` com `sudo`, ou chave apagada | rodar sem `sudo`; conferir a deploy key |
+
+Ver só os problemas de hoje: `sudo journalctl -u lupa-recorder --since today -p warning`
+
+Essa lista traz só o que o systemd marcou como aviso. Se vier vazia, procure no log inteiro:
+`sudo journalctl -u lupa-recorder --since today | grep -E "WARNING|ERROR"`
+
+## 14. Segurança
+
+| Chave | Para quê | Onde fica |
+|---|---|---|
+| `hmac_secret` | assinar os endereços de vídeo | `agent.toml` e Lupa |
+| `recorder_key` | falar com a Lupa | `agent.toml` |
+| `lupa_recorder` | baixar o código | `~/.ssh/` |
+
+- Nunca coloque chave em commit, chat ou print. O `agent.toml` fica com permissão 600.
+- O vídeo só escuta em `127.0.0.1` e na Tailscale, nunca na internet aberta.
+- Quase toda rota exige endereço assinado, com validade (as exceções estão na seção 15).
+- **Trocar a chave da Lupa:** Gravadores → **Nova chave**, colar no `agent.toml` e reiniciar.
+- **Trocar o segredo do vídeo:** mudar no `agent.toml` e na Lupa, e reiniciar. Os links antigos param.
+
+## 15. API
+
+### Da máquina para a Lupa
+
+Base: `[lupa].url` + `/api/recorders/me`. Cabeçalho: `X-Recorder-Key`.
+
+| Rota | Uso |
+|---|---|
+| `POST /heartbeat` | versões, discos, relógio e situação de cada canal |
+| `GET /config?desde=<n>` | configuração nova, ou 204 |
+| `GET /clip-jobs/next` | próximo corte, ou 204 |
+| `POST /clip-jobs/...` | endereços de envio, resultado ou falha |
+
+### Servidor de vídeo (`:8383`)
+
+| Rota | O que entrega | Assinatura |
+|---|---|---|
+| `GET /v1/health` | saúde | não |
+| `GET /v1/player` | página de player (o vídeo dentro dela exige) | não |
+| `GET /v1/status` | discos e blocos | caminho |
+| `GET /v1/play/<canal>/<dia>.m3u8` | o dia, em pedaços de cerca de 6 s | canal e dia |
+| `GET /v1/seg/<canal>/<dia>/<hhmmss>.ts` | um bloco | canal e dia |
+| `GET /v1/day/<canal>/<dia>.json` | trechos gravados e buracos | canal e dia |
+| `GET /v1/thumbs/<canal>/...` | miniaturas | canal e dia |
+| `GET /v1/live/<canal>/index.m3u8` | ao vivo (6 a 10 s de atraso) | canal |
+| `POST /v1/probe` | testa um link | caminho |
+
+## 16. O código
+
+| Pasta ou arquivo (`src/lupa_recorder/`) | O que faz |
+|---|---|
+| `cli.py` | os comandos |
+| `config.py` | regras do `agent.toml` e do `channels.yaml` |
+| `capture/supervisor.py` | vigia **um** canal |
+| `capture/gerente.py` | liga, desliga e troca um canal sem mexer nos outros |
+| `capture/strategies/` | comando do ffmpeg de cada origem |
+| `capture/fatias.py` | pedaços de 6 s |
+| `catalog/` | catálogo e recuperação |
+| `retention/gc.py` | limpeza |
+| `thumbs/` | miniaturas |
+| `http/` | servidor de vídeo e assinatura |
+| `resolve/` | como obter o link |
+| `sync/` | conversa com a Lupa e corte |
+| `health/`, `probe.py`, `bench.py`, `ferramentas.py` | checagens e medições |
+
+`src/lupa_leitor/` é o leitor. `packaging/` tem os instaladores e serviços.
+
+Cuidados ao mexer:
+
+- Mudou regra de canal em `config.py`? **Mude também na Lupa** (`apps/recorders/forms.py`).
+- Mudou `catalog/`, `http/` ou `sync/`? O leitor usa o mesmo código: rode `tests/leitor`.
+- No corte, o começo vai no `inpoint`, **nunca** em `-ss`: com `-ss` o clipe leva o bloco inteiro.
+- A placa HDMI precisa de `format=yuv420p`: sem isso, o navegador não toca.
+
+Mais detalhes em [`CLAUDE.md`](CLAUDE.md).
+
+## 17. Desenvolver
+
+Tudo pelo [uv](https://docs.astral.sh/uv/), com versão exata do Python (3.11.18) e das bibliotecas:
+
+```bash
+uv sync
 uv run ruff check .
+uv run pytest
 uv run lupa-recorder doctor --sem-rede
 ```
 
-Trocar a versão de algo é deliberado: `uv add 'pacote==X.Y'` (ou editar o pin e `uv lock`), rodar
-a suíte, commitar `pyproject.toml` + `uv.lock` juntos. O **yt-dlp** envelhece rápido (o YouTube
-muda e quebra versões antigas) — o `doctor` avisa quando passa de 60 dias; atualizar o pin, testar
-numa máquina e publicar uma release. Na máquina de campo, `install-release.sh` instala com
-`uv sync --frozen` (recusa lock desatualizado).
+Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa máquina gravadora.**
 
-## `bench.md`
+- **Trocar uma biblioteca:** `uv add 'pacote==X.Y'`, rodar os testes e commitar o `pyproject.toml` com
+  o `uv.lock`.
+- **yt-dlp** envelhece rápido, porque o YouTube muda. O `doctor` avisa aos 60 dias.
+- **Lançar versão:** mudar o número em `pyproject.toml` e em `src/lupa_recorder/__init__.py`, rodar
+  `uv lock`, abrir PR e esperar o CI (Linux e, para o leitor, Windows). Depois, a seção 6.
 
-Números reais medidos em campo (hardware, rede, comportamento de cada tipo de fonte) — migrado da
-Fase 0. Ver [`bench.md`](bench.md).
+## 18. Limites conhecidos
+
+- **Blocos recuperados (`partial`) não são apagados pela limpeza.** São poucos, um por canal a cada
+  queda, mas se acumulam.
+- **Miniaturas não são apagadas.** O `system_root` cresce aos poucos; acompanhe com
+  `sudo du -sh /var/lib/lupa-recorder/thumbs`.
+- **`watermark_high_system` e `watermark_low_system` não têm efeito.** Só o disco da gravação é vigiado.
+- **Precisa de um canal para ligar**, mesmo que a Lupa vá gerenciar.
+- `POST /v1/clip`, `POST /v1/scan` e os comandos de DVB existem, mas não funcionam. O corte usado é o
+  da seção 11.
+
+## 19. Histórico
+
+| Versão | O que trouxe | PR |
+|---|---|---|
+| 0.3.0 | Configuração dos canais pela Lupa, trocando só o canal alterado | #7 |
+| 0.2.5 | Clipe no tamanho certo | #6 |
+| 0.2.4 | Corte e envio de clipes | #5 |
+| 0.2.3 | Dia em pedaços de 6 s: o Estúdio toca mais rápido | #4 |
+| 0.2.2 | Heartbeat para a Lupa | #3 |
+| 0.2.1 | Placa HDMI, ao vivo e resumo do dia | #2 |
+| 0.2.0 | YouTube com deno, versões exatas e log que sobrevive ao reinício | #1 |
+
+O primeiro teste longo durou 44 dias (31/08 a 14/10/2026), com 99,8% de disponibilidade.
+Histórico do leitor: [`docs/leitor.md`](docs/leitor.md).
+
+---
+
+Software proprietário da Lupa. Todos os direitos reservados.
