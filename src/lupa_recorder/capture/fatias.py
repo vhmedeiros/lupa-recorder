@@ -91,7 +91,19 @@ async def preencher_pendentes(conn, fontes_tv: set[str], stop_event, *, dias: in
                 return
             fatias = await asyncio.to_thread(indexar, Path(seg.path), tem_video=seg.source_slug in fontes_tv)
             definir_fatias(conn, seg.source_slug, seg.started_at, fatias or "[[0,0.0]]")
-        if not pendentes:
-            await dormir(intervalo_s)
-        else:
-            await dormir(1)
+        await _dormir_ou_parar(dormir, 1 if pendentes else intervalo_s, stop_event)
+
+
+async def _dormir_ou_parar(dormir, segundos: float, stop_event) -> None:
+    """Espera `segundos` OU o pedido de parada, o que vier primeiro. Achado de 04/12/2026: com
+    `sleep(60)` puro, o gravador levava de 11 a 40 s para parar (o serviço só espera 30 s)."""
+    import asyncio
+
+    parar = asyncio.ensure_future(stop_event.wait())
+    esperar = asyncio.ensure_future(dormir(segundos))
+    try:
+        await asyncio.wait({parar, esperar}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for tarefa in (parar, esperar):
+            if not tarefa.done():
+                tarefa.cancel()

@@ -23,7 +23,7 @@ from pathlib import Path
 
 from lupa_recorder.ferramentas import localizar
 
-TEMPO_MAXIMO_S = 180
+TEMPO_MAXIMO_S = 60  # o normal é 1 a 2 s; a parada do gravador espera as análises em andamento
 # Defeito precisa durar 10 s para contar: pausas curtas (fala, vinheta) não são defeito.
 SOM = "silencedetect=n=-50dB:d=10"
 IMAGEM = "scale=320:-2,blackdetect=d=10:pix_th=0.10,freezedetect=n=0.003:d=10"
