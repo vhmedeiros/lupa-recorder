@@ -54,6 +54,7 @@ from lupa_recorder.sync.clipes import executar_loop as executar_loop_cortes
 from lupa_recorder.sync.config_remota import EstadoConfig
 from lupa_recorder.sync.config_remota import executar_loop as executar_loop_config
 from lupa_recorder.sync.heartbeat import executar_loop as executar_loop_heartbeat
+from lupa_recorder.sync.saude import ColetorDeSaude
 from lupa_recorder.thumbs.manager import executar_loop as executar_loop_thumbs
 
 NOME_ARQUIVO_CATALOGO = "catalog.sqlite3"
@@ -395,6 +396,7 @@ async def _supervisionar_todas_as_fontes(cfg: Config, caminho_channels: Path) ->
             executar_loop_heartbeat(
                 cfg, catalog_conn, gerente.estados, stop_event,
                 estado_config=estado_config.para_heartbeat,
+                saude=ColetorDeSaude(data_root, system_root, system_root / NOME_ARQUIVO_CATALOGO),
             )
         )
         tarefas.append(

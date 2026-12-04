@@ -101,3 +101,20 @@ async def test_loop_sobrevive_a_falha_de_rede(ambiente, monkeypatch):
         heartbeat.executar_loop(cfg, None, lambda: {}, stop, enviar_fn=enviar, sleep=sleep), timeout=5
     )
     assert len(envios) == 2  # a falha não matou o loop
+
+
+def test_payload_leva_a_saude_e_os_problemas_de_cada_canal(ambiente):
+    """0.3.8: dados para a tela Gravadores da Lupa. Sem coletor (leitor), nada muda."""
+    cfg, _, _ = ambiente
+    saude = {
+        "maquina": {"cpu_pct": 12.5}, "acervo": {"eventos": 3}, "doctor": None,
+        "fontes": {"radio-x": {"reinicios_24h": 2, "forcados_24h": 1, "ultimo_erro": None}},
+    }
+    p = heartbeat.montar_payload(cfg, None, {}, saude=saude)
+    assert p["saude"] == {"maquina": {"cpu_pct": 12.5}, "acervo": {"eventos": 3}, "doctor": None}
+    fontes = {f["slug"]: f for f in p["fontes"]}
+    assert fontes["radio-x"]["problemas"]["reinicios_24h"] == 2
+    assert fontes["tv-y"]["problemas"] is None  # canal sem problema nenhum
+
+    sem = heartbeat.montar_payload(cfg, None, {})
+    assert "saude" not in sem and "problemas" not in sem["fontes"][0]

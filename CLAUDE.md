@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.7)
+## Mapa do código (0.3.8)
 
 | Módulo | Papel |
 |---|---|
@@ -40,6 +40,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
 | `http/*` | Servidor local `:8383` (127.0.0.1 + Tailscale): playlist do dia, blocos, resumo do dia, miniaturas, ao vivo; `auth.py` = assinatura HMAC (escopo `v1\n{fonte}\n{dia}\n{expira}`) |
 | `resolve/*` | Como obter o link: `static`, `ytdlp`, `http_refresh` |
 | `sync/heartbeat.py` | `POST /api/recorders/me/heartbeat` a cada 60 s (versões, discos, relógio, estado + config de cada canal, versão de config aplicada/erro) |
+| `sync/saude.py` | Saúde no heartbeat (0.3.8): processador, memória, espaço, último `doctor` e problemas de cada canal em 24 h. **Nunca manda link**: `sem_links` deixa só esquema e servidor |
 | `sync/config_remota.py` | `GET /api/recorders/me/config?desde=` a cada 30 s → valida, regrava o `channels.yaml` (anterior em `.anterior`), aplica a diferença |
 | `sync/clipes.py` | Cortes pedidos no Estúdio: `clip-jobs/next` a cada 5 s → escolhe os blocos, corta (`-c copy`, início no `inpoint`), capa, presign, envia (R2 ou VM1), `result`/`fail` |
 | `health/checks.py`, `bench.py`, `probe.py`, `ferramentas.py` | `doctor`, medição de capacidade, teste de fonte, localizar binários (ffmpeg, yt-dlp, deno) |
