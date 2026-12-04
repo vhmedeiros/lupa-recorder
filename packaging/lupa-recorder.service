@@ -30,6 +30,11 @@ Nice=5
 MemoryMax=2G
 # o `run` trata SIGINT/SIGTERM: para os supervisores e fecha o catálogo (o último .part é tratado pelo recover).
 KillSignal=SIGTERM
+# mixed (0.3.6): o SIGTERM vai só para o `run`, que avisa cada ffmpeg UMA vez. Com o padrão
+# (control-group), o ffmpeg recebia dois avisos seguidos (o do systemd e o do supervisor) e saía sem
+# gravar o que tinha na memória: até 256 KB perdidos por canal a cada reinício (teste de 04/12/2026).
+# Quem passar dos 30 s ainda leva SIGKILL do systemd.
+KillMode=mixed
 TimeoutStopSec=30
 # journald é limitado por drop-in (packaging/journald-lupa-recorder.conf).
 
