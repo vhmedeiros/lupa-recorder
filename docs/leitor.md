@@ -126,6 +126,7 @@ Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # o
 | 0.1.6 | #31 | Clipe de rádio recente não falha mais por esperar pouco (espera de até 24 min no bloco de 10 min) nem segura a fila dos outros cortes |
 | 0.1.7 | #32 | Aviso de "pronto" ou "falhou" à Lupa não trava os outros cortes |
 | 0.1.8 | #33 | Corte com acento ou apóstrofo no caminho não quebra mais |
+| 0.1.9 | #34 | Pastas de corte que sobraram de uma queda (em `C:\lupa-leitor\temp`) são apagadas na partida |
 
 ## Validação
 

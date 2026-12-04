@@ -409,3 +409,23 @@ def test_lista_do_corte_com_apostrofo_e_acento(tmp_path):
     arquivos = [Path("/acervo/Rádio D'Ávila/a.ts"), Path(r"D:\Sistema\ftp\b.mp3")]
     texto = clipes.conteudo_lista(clipes.Trecho(arquivos, 0.0, 60.0, []))
     assert texto == "file '/acervo/Rádio D'\\''Ávila/a.ts'\nfile 'D:\\Sistema\\ftp\\b.mp3'\n"
+
+
+def test_sobra_de_corte_e_apagada_mas_pasta_de_canal_nunca(tmp_path):
+    """0.3.18: a pasta de um corte interrompido por queda ficava para sempre no disco."""
+    import tempfile
+
+    sobra = Path(tempfile.mkdtemp(prefix="clipe-42-", dir=tmp_path))  # igual ao corte de verdade
+    (sobra / "lista.txt").write_text("x")
+    (sobra / "clipe.mp4").write_bytes(b"x" * 100)
+    canal_parecido = tmp_path / "clipe-7-abcdefgh"  # nome de corte, mas com pasta de dia dentro
+    (canal_parecido / "2026-12-04").mkdir(parents=True)
+    canal = tmp_path / "radio-cbn" / "2026-12-04"
+    canal.mkdir(parents=True)
+    (canal / "140000.ts").write_bytes(b"x")
+    outro_nome = tmp_path / "clipe-novo"
+    outro_nome.mkdir()
+
+    assert clipes.limpar_restos_de_corte(tmp_path) == 1
+    assert not sobra.exists()
+    assert canal_parecido.exists() and (canal / "140000.ts").exists() and outro_nome.exists()

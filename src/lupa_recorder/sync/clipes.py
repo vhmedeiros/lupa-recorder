@@ -35,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -520,10 +521,38 @@ async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, ht
         logger.info("clipe #%s pronto (%s bytes)", job_id, resultado["bytes"])
 
 
+# pasta de corte: `tempfile.mkdtemp(prefix=f"clipe-{id}-")` põe 8 letras/números/_ no fim
+_PASTA_DE_CORTE = re.compile(r"^clipe-\d+-[A-Za-z0-9_]{8}$")
+
+
+def limpar_restos_de_corte(data_root: Path) -> int:
+    """0.3.18: um corte interrompido por queda deixava a pasta temporária para sempre. Roda na
+    partida, antes do 1º pedido (nenhum corte em andamento). Duas travas para nunca tocar na
+    pasta de um canal, que fica ao lado: o nome exato de pasta de corte e nenhuma subpasta
+    (a de canal tem uma por dia)."""
+    apagadas = 0
+    try:
+        candidatas = [p for p in data_root.iterdir() if p.is_dir() and _PASTA_DE_CORTE.match(p.name)]
+    except OSError:
+        return 0
+    for pasta in candidatas:
+        try:
+            if any(p.is_dir() for p in pasta.iterdir()):
+                continue
+            shutil.rmtree(pasta)
+            apagadas += 1
+        except OSError as exc:
+            logger.warning("cortes: não consegui apagar a sobra %s: %s", pasta, exc)
+    return apagadas
+
+
 async def executar_loop(cfg: Config, conn: sqlite3.Connection, stop_event: asyncio.Event, *, http=chamar_lupa, sleep=asyncio.sleep, cortar=cortar_e_enviar) -> None:
     lupa = cfg.agent.lupa
     if lupa is None:
         return
+    restos = await asyncio.to_thread(limpar_restos_de_corte, Path(cfg.agent.paths.data_root))
+    if restos:
+        logger.info("cortes: %d pasta(s) de corte interrompido apagada(s)", restos)
     falhas = 0
     trava = asyncio.Lock()
     em_andamento: set[asyncio.Task] = set()

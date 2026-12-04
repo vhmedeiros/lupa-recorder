@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.17)
+## Mapa do código (0.3.18)
 
 | Módulo | Papel |
 |---|---|
@@ -43,7 +43,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
 | `sync/heartbeat.py` | `POST /api/recorders/me/heartbeat` a cada 60 s (versões, discos, relógio, estado + config de cada canal, versão de config aplicada/erro) |
 | `sync/saude.py` | Saúde no heartbeat (0.3.8): processador, memória, espaço, último `doctor` e problemas de cada canal em 24 h; 0.3.9: defeitos (90% do bloco, 3 blocos seguidos) e o último aviso do ffmpeg. **Nunca manda link**: `sem_links` deixa só esquema e servidor |
 | `sync/config_remota.py` | `GET /api/recorders/me/config?desde=` a cada 30 s → valida **canal por canal** (`config.validar_canais`, 0.3.12: o errado fica como estava ou de fora, o erro vai no heartbeat), regrava o `channels.yaml` (cópia do anterior em `.anterior`, sem instante sem arquivo), aplica a diferença |
-| `sync/clipes.py` | Cortes pedidos no Estúdio: `clip-jobs/next` a cada 5 s → escolhe os blocos, corta (`-c copy`, início no `inpoint`), capa, presign, envia (R2 ou VM1), `result`/`fail`. Durante o corte, `renovar` a cada minuto (0.3.14). Até 6 pedidos juntos, o ffmpeg um por vez; bloco longo (rádio do Leitor) espera até 24 min (0.3.15). Toda chamada à Lupa fora do laço, numa thread (0.3.16) |
+| `sync/clipes.py` | Cortes pedidos no Estúdio: `clip-jobs/next` a cada 5 s → escolhe os blocos, corta (`-c copy`, início no `inpoint`), capa, presign, envia (R2 ou VM1), `result`/`fail`. Durante o corte, `renovar` a cada minuto (0.3.14). Até 6 pedidos juntos, o ffmpeg um por vez; bloco longo (rádio do Leitor) espera até 24 min (0.3.15). Toda chamada à Lupa fora do laço, numa thread (0.3.16). Na partida, apaga pastas `clipe-<id>-xxxxxxxx` sem subpasta, que sobraram de queda (0.3.18) |
 | `health/checks.py`, `bench.py`, `probe.py`, `ferramentas.py` | `doctor`, medição de capacidade, teste de fonte, localizar binários (ffmpeg, yt-dlp, deno) |
 
 **A Lupa nunca chama o gravador** (exceto o vídeo do Estúdio, que chega pelo repasse `/rec/<slug>/`
