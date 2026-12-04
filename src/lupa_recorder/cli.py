@@ -396,7 +396,9 @@ async def _supervisionar_todas_as_fontes(cfg: Config, caminho_channels: Path) ->
             executar_loop_heartbeat(
                 cfg, catalog_conn, gerente.estados, stop_event,
                 estado_config=estado_config.para_heartbeat,
-                saude=ColetorDeSaude(data_root, system_root, system_root / NOME_ARQUIVO_CATALOGO),
+                saude=ColetorDeSaude(
+                    data_root, system_root, system_root / NOME_ARQUIVO_CATALOGO, avisos=gerente.avisos
+                ),
             )
         )
         tarefas.append(

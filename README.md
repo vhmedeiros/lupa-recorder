@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.8**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.9**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.8 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.9 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.4 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -89,6 +89,7 @@ assinado. Nenhuma porta precisa ser aberta no roteador.
 |---|---|
 | Um canal cai | Reinicia só ele, esperando cada vez mais (até 60 s) |
 | Um canal trava sem cair | Após 90 s sem gravar nada, reinicia só ele |
+| Um canal grava, mas sem som, com imagem preta ou parada | Cada bloco que fecha é analisado, com a menor prioridade da máquina. Com 3 blocos seguidos assim (~12 min), a Lupa mostra o canal com problema |
 | Um canal cai mais de 6 vezes em 1 h | Marca como instável (*flapping*) e continua tentando |
 | A live do YouTube ainda não começou | Continua tentando, com uma linha de log por vez |
 | O programa cai | O systemd o liga de novo em 5 s |
@@ -211,7 +212,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.8 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.9 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -476,7 +477,7 @@ Base: `[lupa].url` + `/api/recorders/me`. Cabeçalho: `X-Recorder-Key`.
 
 | Rota | Uso |
 |---|---|
-| `POST /heartbeat` | versões, discos, relógio e situação de cada canal; desde a 0.3.8, também processador, memória, espaço, resultado do `doctor` e problemas de cada canal (sem nenhum link) |
+| `POST /heartbeat` | versões, discos, relógio e situação de cada canal; desde a 0.3.8, também processador, memória, espaço, resultado do `doctor` e problemas de cada canal (sem nenhum link); desde a 0.3.9, o último aviso do ffmpeg e os defeitos no conteúdo (mudo, preto, parado) |
 | `GET /config?desde=<n>` | configuração nova, ou 204 |
 | `GET /clip-jobs/next` | próximo corte, ou 204 |
 | `POST /clip-jobs/...` | endereços de envio, resultado ou falha |
@@ -554,6 +555,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.9 | Defeitos no conteúdo (sem som, imagem preta ou parada) e avisos do ffmpeg na Lupa | #24 |
 | 0.3.8 | Heartbeat leva a saúde do gravador para a tela Gravadores da Lupa | #23 |
 | 0.3.7 | Limpeza de `partial`, miniaturas, quarentena, eventos e canais removidos; `doctor` avisa sobras | #22 |
 | 0.3.6 | Reinício não perde mais o fim do bloco (`KillMode=mixed` + gravação imediata). **Exige copiar o arquivo do serviço** | #21 |

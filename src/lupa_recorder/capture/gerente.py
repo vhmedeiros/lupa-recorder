@@ -80,6 +80,10 @@ class GerenteDeFontes:
     def estados(self) -> dict[str, str]:
         return {slug: str(a.supervisor.estado) for slug, a in self._ativas.items()}
 
+    def avisos(self) -> dict[str, dict]:
+        """Último aviso do ffmpeg de cada canal (0.3.9), já sem link."""
+        return {slug: a.supervisor.ultimo_aviso for slug, a in self._ativas.items() if a.supervisor.ultimo_aviso}
+
     @property
     def fontes(self) -> list[SourceConfig]:
         return [a.fonte for a in self._ativas.values()]

@@ -5,7 +5,8 @@ Vai junto com o heartbeat, a cada 60 s, na chave `saude`:
 - `maquina`: processador, memória e desde quando o serviço está ligado;
 - `acervo`: blocos incompletos, quarentena, miniaturas, catálogo e eventos guardados;
 - `doctor`: o resultado da última checagem da máquina (o timer roda o `doctor`);
-- `fontes`: por canal, reinícios e paradas forçadas nas últimas 24 h, e o último erro.
+- `fontes`: por canal, reinícios e paradas forçadas nas últimas 24 h, o último erro, o último aviso do
+  ffmpeg e os defeitos no conteúdo (0.3.9: mudo, preto ou parado há 3 blocos ou mais).
 
 Só o gravador (Linux) manda isto; o leitor do Windows não usa este módulo. Sem `/proc`, os
 números da máquina vão vazios (`None`), nunca dão erro.
@@ -16,6 +17,7 @@ Nada de link vai para a Lupa: endereços nas mensagens de erro viram só `esquem
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import sqlite3
@@ -29,6 +31,11 @@ _LINK = re.compile(r"\b([a-z][a-z0-9+.-]*)://(?:[^/\s@]*@)?([^/\s?#'\"@]+)[^\s'\
 TAMANHO_MAXIMO_ERRO = 300
 # Eventos que explicam por que um canal parou (o `restart` só diz que parou).
 TIPOS_DE_ERRO = ("fonte_indisponivel", "erro_inesperado", "watchdog")
+# Defeito no conteúdo (0.3.9): o bloco conta como defeituoso com 90% dele mudo, preto ou parado, e
+# o canal só é avisado com 3 blocos seguidos assim (~12 min). Uma pausa de 12 s não é defeito.
+DEFEITO_FRACAO = 0.9
+DEFEITO_BLOCOS = 3
+BLOCOS_OLHADOS = 360  # 24 h de blocos de 4 min: "há quanto tempo" vai até um dia
 MEDIR_ARQUIVOS_A_CADA_S = 600  # quarentena e miniaturas: percorrer pastas não precisa ser a cada minuto
 
 
@@ -147,12 +154,60 @@ def do_catalogo(conn: sqlite3.Connection, caminho_db: Path | None, agora: dateti
     }
 
 
+# ── defeitos no conteúdo ──
+
+
+def _iso(started_at: str) -> str:
+    return datetime.fromisoformat(started_at).astimezone().isoformat()
+
+
+def defeitos_do_canal(blocos: list[tuple[str, int, str]]) -> list[dict]:
+    """`blocos`: `(started_at, duration_ms, conteudo)` do mais novo para o mais antigo, só os já
+    analisados. Devolve os defeitos que duram desde o bloco mais novo há `DEFEITO_BLOCOS` ou mais.
+    Imagem preta também é parada; aí só "preto" vai, que diz mais."""
+    analisados = []
+    for started_at, duracao_ms, texto in blocos:
+        try:
+            analisados.append((started_at, duracao_ms / 1000, json.loads(texto)))
+        except (TypeError, ValueError, ZeroDivisionError):
+            continue
+    defeitos = []
+    for tipo in ("mudo", "preto", "parado"):
+        seguidos, desde = 0, None
+        for started_at, duracao_s, medida in analisados:
+            valor = medida.get(tipo)
+            if valor is None or not duracao_s or valor < DEFEITO_FRACAO * duracao_s:
+                break
+            seguidos, desde = seguidos + 1, started_at
+        if seguidos >= DEFEITO_BLOCOS:
+            defeitos.append({"tipo": tipo, "desde": _iso(desde), "blocos": seguidos})
+    if any(d["tipo"] == "preto" for d in defeitos):
+        defeitos = [d for d in defeitos if d["tipo"] != "parado"]
+    return defeitos
+
+
+def defeitos(conn: sqlite3.Connection) -> dict[str, list[dict]]:
+    por_canal: dict[str, list] = {}
+    for slug, started_at, duracao_ms, texto in conn.execute(
+        "SELECT source_slug, started_at, duration_ms, conteudo FROM ("
+        " SELECT *, ROW_NUMBER() OVER (PARTITION BY source_slug ORDER BY started_at DESC) AS n"
+        " FROM segment WHERE conteudo IS NOT NULL AND state != 'purged'"
+        ") WHERE n <= ? ORDER BY source_slug, started_at DESC",
+        (BLOCOS_OLHADOS,),
+    ):
+        por_canal.setdefault(slug, []).append((started_at, duracao_ms, texto))
+    return {slug: d for slug, blocos in por_canal.items() if (d := defeitos_do_canal(blocos))}
+
+
 # ── tudo junto ────────────────────────────────────────────────────────────────
 
 
 class ColetorDeSaude:
-    def __init__(self, data_root: Path, system_root: Path, caminho_db: Path | None, *, relogio=time.monotonic) -> None:
+    def __init__(
+        self, data_root: Path, system_root: Path, caminho_db: Path | None, *, relogio=time.monotonic, avisos=None
+    ) -> None:
         self.data_root, self.system_root, self.caminho_db = data_root, system_root, caminho_db
+        self._avisos = avisos  # callable: {slug: último aviso do ffmpeg} (gerente de canais)
         self.cpu = MedidorCpu()
         self.ligado_desde = datetime.now(UTC)
         self._relogio = relogio
@@ -164,6 +219,13 @@ class ColetorDeSaude:
             self._arquivos = await asyncio.to_thread(medir_arquivos, self.data_root, self.system_root)
             self._arquivos_em = self._relogio()
         catalogo = do_catalogo(conn, self.caminho_db) if conn is not None else {"acervo": {}, "doctor": None, "fontes": {}}
+        fontes = catalogo["fontes"]
+        vazio = {"reinicios_24h": 0, "forcados_24h": 0, "ultimo_erro": None}
+        if conn is not None:
+            for slug, lista in defeitos(conn).items():
+                fontes.setdefault(slug, dict(vazio))["defeitos"] = lista
+        for slug, aviso in (self._avisos() if self._avisos else {}).items():
+            fontes.setdefault(slug, dict(vazio))["ultimo_aviso"] = aviso
         mem = memoria()
         return {
             "maquina": {
@@ -175,5 +237,5 @@ class ColetorDeSaude:
             },
             "acervo": {**catalogo["acervo"], **self._arquivos},
             "doctor": catalogo["doctor"],
-            "fontes": catalogo["fontes"],
+            "fontes": fontes,
         }

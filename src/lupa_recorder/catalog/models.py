@@ -88,6 +88,13 @@ def marcar_has_thumbnails(conn: sqlite3.Connection, source_slug: str, started_at
     )
 
 
+def marcar_conteudo(conn: sqlite3.Connection, source_slug: str, started_at: str, conteudo: str) -> None:
+    conn.execute(
+        "UPDATE segment SET conteudo = ? WHERE source_slug = ? AND started_at = ?",
+        (conteudo, source_slug, started_at),
+    )
+
+
 def definir_hold_until(conn: sqlite3.Connection, source_slug: str, started_at: str, hold_until: str | None) -> None:
     conn.execute(
         "UPDATE segment SET hold_until = ? WHERE source_slug = ? AND started_at = ?",

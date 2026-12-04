@@ -76,6 +76,9 @@ MIGRACOES: list[str] = [
     # playlist entrega o segmento de 4 min em pedaços (#EXT-X-BYTERANGE) — o player baixa ~1,7 MB
     # para começar a tocar ou depois de um clique, em vez dos 67 MB do arquivo inteiro.
     "ALTER TABLE segment ADD COLUMN fatias TEXT;",
+    # 5 — defeitos no conteúdo do bloco (0.3.9, capture/conteudo.py): JSON
+    # `{"mudo": s, "preto": s, "parado": s}`. NULL = ainda não analisado (ou rádio do leitor).
+    "ALTER TABLE segment ADD COLUMN conteudo TEXT;",
 ]
 
 
