@@ -124,6 +124,7 @@ Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # o
 | 0.1.4 | #13 | Rolo de quadros do Estúdio com os `.jpg` do legado |
 | 0.1.5 | #30 | Núcleo do gravador 0.3.14: canal errado vindo da Lupa não derruba os outros (0.3.12); corte longo não volta para a fila (0.3.14) |
 | 0.1.6 | #31 | Clipe de rádio recente não falha mais por esperar pouco (espera de até 24 min no bloco de 10 min) nem segura a fila dos outros cortes |
+| 0.1.7 | #32 | Aviso de "pronto" ou "falhou" à Lupa não trava os outros cortes |
 
 ## Validação
 

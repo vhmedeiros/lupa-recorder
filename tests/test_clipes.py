@@ -352,3 +352,53 @@ async def test_no_maximo_tres_pedidos_ao_mesmo_tempo(ambiente):
     await asyncio.wait_for(clipes.executar_loop(cfg, conn, parar, http=http, sleep=sleep_conta), timeout=3)
     assert len(entregues) == clipes.PEDIDOS_JUNTOS  # todos esperando: não pega o 4º
     conn.close()
+
+
+async def test_resposta_lenta_da_lupa_nao_trava_os_outros_pedidos(ambiente):
+    """0.3.16: o aviso de "pronto" esperava a resposta da Lupa (até 30 s) com tudo parado."""
+    import time
+
+    cfg, conn = _cfg(ambiente)
+    for seg in SEGS:
+        inserir_segmento(conn, seg)
+    parar = asyncio.Event()
+    fila = [{"id": i, "fonte": "tv-band", "inicio": _t("14:01:00").isoformat(), "fim": _t("14:05:00").isoformat()} for i in (1, 2)]
+    terminadas = []
+
+    def http(url, chave, metodo, caminho, corpo=None):
+        if caminho == "/next":
+            return (200, fila.pop(0)) if fila else (204, {})
+        if caminho == "/1/result":
+            time.sleep(0.5)  # a Lupa demora para responder ao 1º
+        if caminho.endswith("/result"):
+            terminadas.append(caminho)
+            if len(terminadas) == 2:
+                parar.set()
+        return 200, {}
+
+    async def sleep_curto(_s):
+        await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(
+        clipes.executar_loop(cfg, conn, parar, http=http, sleep=sleep_curto, cortar=lambda *a: {"video_key": "k", "bytes": 1}),
+        timeout=3,
+    )
+    assert terminadas == ["/2/result", "/1/result"]  # o 2º não esperou a resposta do 1º
+    conn.close()
+
+
+async def test_lupa_fora_do_ar_no_aviso_nao_quebra(ambiente):
+    import urllib.error
+
+    cfg, conn = _cfg(ambiente)
+    for seg in SEGS:
+        inserir_segmento(conn, seg)
+
+    def http(url, chave, metodo, caminho, corpo=None):
+        raise urllib.error.URLError("sem rede")
+
+    job = {"id": 7, "fonte": "tv-band", "inicio": _t("14:01:00").isoformat(), "fim": _t("14:05:00").isoformat()}
+    await clipes.processar_job(cfg, conn, job, http=http, cortar=lambda *a: {"video_key": "k", "bytes": 1})
+    job = {"id": 8, "fonte": "nao-existe", "inicio": _t("14:01:00").isoformat(), "fim": _t("14:02:00").isoformat()}
+    await clipes.processar_job(cfg, conn, job, http=http)  # a falha também não estoura
+    conn.close()
