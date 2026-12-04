@@ -78,7 +78,10 @@ def listar_parciais(data_root: Path, slug: str, quando: datetime | None = None) 
     for pasta in _pastas_recentes(data_root, slug, quando):
         if pasta.is_dir():
             parciais.extend(pasta.glob(f"*{SUFIXO_PARCIAL}"))
-    return sorted(parciais, key=lambda p: p.stat().st_mtime)
+    # Pelo horário do NOME ({dia}/HHMMSS), não por mtime (0.3.3): na virada, o ffmpeg fecha um
+    # arquivo e abre o outro no mesmo instante do relógio do disco. Com o empate, o bloco aberto
+    # era promovido vazio — 3.397 de 14.870 blocos na máquina real (04/12/2026).
+    return sorted(parciais, key=lambda p: (p.parent.name, p.name))
 
 
 def listar_parciais_orfaos(data_root: Path, slug: str) -> list[Path]:
@@ -110,7 +113,7 @@ def promover_segmentos_prontos(data_root: Path, slug: str, quando: datetime | No
     if len(parciais) <= 1:
         return []
     promovidos = []
-    for parcial in parciais[:-1]:  # todos menos o mais recente (já ordenados por mtime)
+    for parcial in parciais[:-1]:  # todos menos o mais recente (já em ordem)
         destino = parcial.with_suffix("")  # tira só o .part final, mantém o .ts
         parcial.rename(destino)
         promovidos.append(destino)
