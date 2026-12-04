@@ -12,6 +12,9 @@ Achados do teste de campo de 01/12/2026 (placa MacroSilicon MS2109, servidor de 
 - Keyframe a cada 2 s, sem keyframe extra em troca de cena: deixa o corte `-c copy` do
   clipe com precisão de ~2 s e as bordas de segmento previsíveis.
 - `aresample=async=1`: vídeo (v4l2) e áudio (ALSA) são dois relógios — corrige a deriva.
+- `-ts abs` + `-isync 0` (0.3.2): o ffmpeg zera o início de cada entrada em separado, e o som abre
+  depois da imagem (65 a 325 ms na placa, valor diferente a cada início — medido em 04/12/2026). A
+  diferença sumia e o som saía adiantado. Agora as duas usam o relógio da máquina.
 - A placa só abre para **um processo por vez**: o ao vivo sai deste mesmo ffmpeg (`tee`).
 """
 
@@ -41,6 +44,8 @@ class V4l2Strategy(SourceStrategy):
             "1024",
             "-f",
             "v4l2",
+            "-ts",
+            "abs",  # relógio da máquina, o mesmo do ALSA — sem isto o -isync não tem base comum
             "-input_format",
             fonte.input_format,
             "-video_size",
@@ -51,7 +56,8 @@ class V4l2Strategy(SourceStrategy):
             resolved.urls[0],
         ]
         if len(resolved.urls) > 1:
-            args += ["-thread_queue_size", "1024", "-f", "alsa", "-i", resolved.urls[1]]
+            # -isync 0: o início do som conta a partir do início da imagem (ver topo do arquivo)
+            args += ["-thread_queue_size", "1024", "-f", "alsa", "-isync", "0", "-i", resolved.urls[1]]
         return args
 
     def map_args(self) -> list[str]:
