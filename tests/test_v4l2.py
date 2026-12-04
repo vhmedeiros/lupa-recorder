@@ -82,6 +82,10 @@ def test_estrategia_monta_duas_entradas_e_encode_navegavel():
     assert entrada[entrada.index("-f") + 1] == "v4l2"
     assert entrada[entrada.index("-input_format") + 1] == "mjpeg"
     assert "alsa" in entrada and entrada.count("-thread_queue_size") == 2
+    # som e imagem no mesmo relógio: -ts vale para a imagem, -isync para o som (posição importa)
+    fim_video, inicio_som = entrada.index("-i"), entrada.index("alsa")
+    assert entrada[entrada.index("-ts") + 1] == "abs" and entrada.index("-ts") < fim_video
+    assert entrada[inicio_som + 1 : inicio_som + 4] == ["-isync", "0", "-i"]
     assert est.map_args() == ["-map", "0:v:0", "-map", "1:a:0"]
 
     codec = est.codec_args()

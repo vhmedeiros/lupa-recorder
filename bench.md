@@ -139,6 +139,7 @@ Achados:
 - Sem `format=yuv420p` o x264 gera **H.264 High 4:2:2** (a placa entrega `yuvj422p`) — navegador não toca. Corrigido no perfil.
 - A TV box desenha por cima da imagem (relógio, medidor de rede "534KB/S", aviso "Media Center parou") e isso vai pro acervo e pro clipe. Desligar no aparelho; detectar tela congelada/preta é ideia pós-MVP (`freezedetect`/`blackdetect`).
 - A placa só abre para **um processo por vez** — por isso o ao vivo sai do mesmo ffmpeg.
+- **Som adiantado (04/12/2026):** o som abre 65 a 325 ms depois da imagem (5 medidas na placa) e o ffmpeg zerava as duas entradas em separado. Com `-isync 0`, simulação no ffmpeg 5.1: −325 ms → −0,4 ms. Na placa usa também `-ts abs`; falta validar em campo.
 - Para 10 placas numa máquina: ~15 núcleos de x264 + banda USB 2.0 compartilhada → exige encoder por hardware e placas MS2130 (USB 3.0) ou controladora PCIe dedicada (GRV-09).
 
 ## Playlist em pedaços — 0.2.3 (01/12/2026)
