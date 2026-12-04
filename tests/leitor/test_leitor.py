@@ -313,3 +313,70 @@ def test_dia_antigo_apagado_pelo_legado_vira_apagado_no_catalogo(tmp_path):
     conn = conectar(tmp_path / "cat.sqlite3")
     assert listar_segmentos_do_dia(conn, "tv-band", antigo, incluir_purgados=True)[0].state == SegmentState.purged
     assert dias_antigos(conn, "tv-band", ontem) == []
+
+
+# ── 0.1.11: cache de pedaços ─────────────────────────────────────────────────
+
+def test_mesmo_pedaco_pedido_duas_vezes_ao_mesmo_tempo_e_gerado_uma_vez(tmp_path, monkeypatch):
+    import threading
+
+    from lupa_leitor import http_leitor
+
+    monkeypatch.setattr(http_leitor, "localizar", lambda nome: "ffmpeg")
+    geracoes = []
+
+    def ffmpeg_lento(cmd, **kw):
+        geracoes.append(1)
+        time.sleep(0.2)
+        Path(cmd[-1]).write_bytes(b"ts")
+        return type("R", (), {"returncode": 0, "stderr": ""})()
+
+    alvo = tmp_path / "cache" / "tv" / "2026-12-04" / "140000" / "0.ts"
+    erros = []
+    pedidos = [threading.Thread(target=lambda: erros.append(http_leitor.gerar_pedaco(tmp_path / "a.mp4", 0, 6, alvo, rodar=ffmpeg_lento)))
+               for _ in range(2)]
+    for p in pedidos:
+        p.start()
+    for p in pedidos:
+        p.join()
+    assert erros == ["", ""] and len(geracoes) == 1 and alvo.read_bytes() == b"ts"
+    assert not list(alvo.parent.glob("*.parcial"))
+
+
+def test_ffmpeg_que_demora_nao_deixa_resto(tmp_path, monkeypatch):
+    import subprocess
+
+    from lupa_leitor import http_leitor
+
+    monkeypatch.setattr(http_leitor, "localizar", lambda nome: "ffmpeg")
+
+    def ffmpeg_travado(cmd, **kw):
+        Path(cmd[-1]).write_bytes(b"meio")
+        raise subprocess.TimeoutExpired(cmd, 60)
+
+    alvo = tmp_path / "c" / "0.ts"
+    assert "60 s" in http_leitor.gerar_pedaco(tmp_path / "a.mp4", 0, 6, alvo, rodar=ffmpeg_travado)
+    assert list(alvo.parent.iterdir()) == []
+
+
+def test_limpeza_do_cache_pula_o_que_nao_sai_e_apaga_parcial_velho(tmp_path, monkeypatch):
+    from lupa_leitor import http_leitor
+
+    agora = time.time()
+    pasta = tmp_path / "cache"
+    preso = _bloco(pasta / "a", "1.ts", 300, tamanho=100)  # o mais antigo, mas em uso
+    velho = _bloco(pasta / "a", "2.ts", 200, tamanho=100)
+    novo = _bloco(pasta / "a", "3.ts", 100, tamanho=100)
+    parcial_velho = _bloco(pasta / "a", "4.123.parcial", 3600, tamanho=10)
+    parcial_novo = _bloco(pasta / "a", "5.123.parcial", 10, tamanho=10)
+    original = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self == preso:
+            raise PermissionError("em uso (Windows)")
+        return original(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    http_leitor.limpar_cache(pasta, teto=250, agora_ts=agora)  # não pode estourar; o preso é pulado
+    assert preso.exists() and not velho.exists() and novo.exists()
+    assert not parcial_velho.exists() and parcial_novo.exists()

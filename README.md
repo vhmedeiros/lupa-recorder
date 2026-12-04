@@ -11,7 +11,7 @@ Este repositório tem **dois programas**:
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
 | **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.18 | este README |
-| **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.10 | [`docs/leitor.md`](docs/leitor.md) |
+| **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.11 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
 > [`sistema-hoje.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/sistema-hoje.md),

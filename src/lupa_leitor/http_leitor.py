@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -34,6 +35,14 @@ ROTA_JPG_LEGADO = re.compile(r"^(\d{4}-\d{2}-\d{2})/legado/(\d{14})\.jpg$")
 ROTA_FATIA = re.compile(r"^/v1/fatia/([a-z0-9-]+)/(\d{4}-\d{2}-\d{2})/(\d{14})/(\d{1,9})\.ts$")
 CACHE_MAX_BYTES = 2 * 1024**3  # teto do cache de pedaços (limpo do mais antigo)
 _trava_cache = threading.Lock()
+# 0.1.11: uma trava por pedaço (64 travas, escolhidas pelo caminho). Dois pedidos do mesmo pedaço:
+# o 2º espera o 1º terminar e usa o arquivo pronto, em vez de gerar de novo.
+_travas_pedaco = [threading.Lock() for _ in range(64)]
+PARCIAL_VELHO_S = 10 * 60  # `.parcial` mais velho que isto sobrou de uma parada no meio
+
+
+def _trava_do_pedaco(alvo: Path) -> threading.Lock:
+    return _travas_pedaco[hash(str(alvo)) % len(_travas_pedaco)]
 
 
 def cortes_do_segmento(fatias_json: str | None, duracao_s: float) -> list[tuple[float, float]]:
@@ -110,17 +119,64 @@ def comando_fatia(ffmpeg: str, arquivo: Path, t0: float, dur: float, saida: Path
             "-output_ts_offset", f"{t0:.3f}", "-f", "mpegts", str(saida)]
 
 
-def limpar_cache(pasta: Path, teto: int = CACHE_MAX_BYTES) -> None:
+def limpar_cache(pasta: Path, teto: int = CACHE_MAX_BYTES, *, agora_ts: float | None = None) -> None:
+    """Apaga os pedaços mais antigos até caber no teto, e os `.parcial` que sobraram de uma parada.
+    0.1.11: um arquivo que não dá para apagar (no Windows, o que está sendo enviado agora) é só
+    pulado. Antes, esse erro virava resposta de erro para o player."""
+    agora_ts = time.time() if agora_ts is None else agora_ts
+    pedacos = []
     try:
-        arquivos = sorted((f for f in pasta.rglob("*.ts") if f.is_file()), key=lambda f: f.stat().st_mtime)
+        for f in pasta.rglob("*"):
+            try:
+                st = f.stat()
+            except OSError:
+                continue  # apagado por outro pedido no meio da listagem
+            if f.suffix == ".parcial":
+                if agora_ts - st.st_mtime > PARCIAL_VELHO_S:
+                    _apagar(f)
+            elif f.suffix == ".ts":
+                pedacos.append((st.st_mtime, st.st_size, f))
     except OSError:
         return
-    total = sum(f.stat().st_size for f in arquivos)
-    for f in arquivos:
+    total = sum(tamanho for _, tamanho, _ in pedacos)
+    for _, tamanho, f in sorted(pedacos):
         if total <= teto:
             break
-        total -= f.stat().st_size
-        f.unlink(missing_ok=True)
+        if _apagar(f):
+            total -= tamanho
+
+
+def _apagar(arquivo: Path) -> bool:
+    try:
+        arquivo.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def gerar_pedaco(arquivo: Path, t0: float, dur: float, alvo: Path, *, rodar=subprocess.run) -> str:
+    """Gera o pedaço no cache, se ainda não existe. Devolve "" se ficou pronto, ou o motivo da falha.
+    Escreve ao lado (`.parcial`) e troca no fim: um pedaço pela metade nunca é servido."""
+    with _trava_do_pedaco(alvo):
+        if alvo.is_file():
+            return ""  # outro pedido acabou de gerar
+        ffmpeg = localizar("ffmpeg")
+        if not ffmpeg:
+            return "ffmpeg não encontrado no leitor"
+        alvo.parent.mkdir(parents=True, exist_ok=True)
+        temporario = alvo.with_suffix(f".{threading.get_ident()}.parcial")
+        try:
+            r = rodar(comando_fatia(ffmpeg, arquivo, t0, dur, temporario), capture_output=True, text=True, timeout=60)
+            if r.returncode != 0 or not temporario.is_file():
+                return (r.stderr or "")[-300:] or f"ffmpeg saiu com {r.returncode}"
+            temporario.replace(alvo)
+            return ""
+        except subprocess.TimeoutExpired:
+            return "ffmpeg passou de 60 s"
+        except OSError as exc:
+            return "" if alvo.is_file() else str(exc)
+        finally:
+            _apagar(temporario)
 
 
 class HandlerLeitor(_HandlerHttp):
@@ -198,21 +254,12 @@ class HandlerLeitor(_HandlerHttp):
         if pedaco is None:
             return self._erro(404, "pedaço desconhecido")
         alvo = self.pasta_cache / slug / data_iso / hhmmss / f"{ms}.ts"
-        if not alvo.is_file():
-            ffmpeg = localizar("ffmpeg")
-            if not ffmpeg:
-                return self._erro(503, "ffmpeg não encontrado no leitor")
-            alvo.parent.mkdir(parents=True, exist_ok=True)
-            temporario = alvo.with_suffix(f".{threading.get_ident()}.parcial")
-            r = subprocess.run(comando_fatia(ffmpeg, Path(seg.path), pedaco[0], pedaco[1], temporario),
-                               capture_output=True, text=True, timeout=60)
-            if r.returncode != 0 or not temporario.is_file():
-                temporario.unlink(missing_ok=True)
-                logger.warning("pedaço %s/%s/%s/%s falhou: %s", slug, data_iso, hhmmss, ms, r.stderr[-300:])
-                return self._erro(500, "não consegui gerar o pedaço")
-            temporario.replace(alvo)
-            with _trava_cache:
-                limpar_cache(self.pasta_cache)
+        erro = gerar_pedaco(Path(seg.path), pedaco[0], pedaco[1], alvo)
+        if erro:
+            logger.warning("pedaço %s/%s/%s/%s falhou: %s", slug, data_iso, hhmmss, ms, erro)
+            return self._erro(503 if "não encontrado" in erro else 500, "não consegui gerar o pedaço")
+        with _trava_cache:
+            limpar_cache(self.pasta_cache)
         self._servir_arquivo(alvo, "video/mp2t")
 
     def _rota_thumbs(self, slug: str, resto: str, query_bruta: str) -> None:

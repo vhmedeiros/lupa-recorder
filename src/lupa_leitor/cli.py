@@ -69,7 +69,10 @@ def _instalar_sinais(loop: asyncio.AbstractEventLoop, parar: asyncio.Event) -> N
             loop.add_signal_handler(sinal, parar.set)
         return
 
-    def _parar(*_):
+    def _parar(sinal=None, *_):
+        # 0.1.11: registra a chegada do pedido. Com o "parado." do fim, mostra onde estão os até
+        # 30 s da parada no Windows: se o pedido não chega ao Python, o WinSW força a parada.
+        logger.info("pedido de parada recebido (sinal %s)", sinal)
         loop.call_soon_threadsafe(parar.set)
 
     for nome in ("SIGINT", "SIGTERM", "SIGBREAK"):

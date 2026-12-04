@@ -128,6 +128,7 @@ Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # o
 | 0.1.8 | #33 | Corte com acento ou apóstrofo no caminho não quebra mais |
 | 0.1.9 | #34 | Pastas de corte que sobraram de uma queda (em `C:\lupa-leitor\temp`) são apagadas na partida |
 | 0.1.10 | #35 | Arquivo que o ffprobe não lê (ou com horário repetido) não é medido de novo a cada 30 s; ffprobe lento não derruba a volta do canal; o que o legado apagou antes de ontem passa a aparecer como apagado (um dia antigo conferido por volta) |
+| 0.1.11 | #36 | Cache de pedaços: o mesmo pedaço pedido duas vezes ao mesmo tempo é gerado uma vez; arquivo em uso não quebra a limpeza; restos `.parcial` são apagados |
 
 ## Validação
 
