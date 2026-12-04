@@ -129,6 +129,8 @@ def test_comando_sem_ao_vivo_e_o_de_sempre(tmp_path):
     assert cmd[cmd.index("-c") + 1] == "copy"
     assert cmd[cmd.index("-f", cmd.index("-c")) + 1] == "segment"
     assert "tee" not in cmd
+    # grava cada pacote na hora: ffmpeg forçado a parar não perde o fim do bloco (0.3.6)
+    assert cmd[cmd.index("-segment_format_options") + 1] == "flush_packets=1"
 
 
 def test_comando_com_ao_vivo_usa_tee(tmp_path):
@@ -137,7 +139,7 @@ def test_comando_com_ao_vivo_usa_tee(tmp_path):
     assert cmd[-3:-1] == ["-f", "tee"]
     acervo, ao_vivo = cmd[-1].split("|")
     assert acervo.startswith("[f=segment:segment_time=240:segment_atclocktime=1")
-    assert "strftime=1]" in acervo and acervo.endswith(".ts.part")
+    assert ":segment_format_options=flush_packets=1]" in acervo and acervo.endswith(".ts.part")
     assert ao_vivo.startswith("[f=hls:hls_time=2:")
     assert "onfail=ignore]" in ao_vivo  # ao vivo nunca derruba a gravação
     assert ao_vivo.endswith(f"{tmp_path / 'live' / 'tv-cultura'}/index.m3u8")

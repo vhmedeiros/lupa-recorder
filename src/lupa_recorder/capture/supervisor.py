@@ -284,6 +284,10 @@ class SourceSupervisor:
             ("segment_format", "mpegts"),
             ("reset_timestamps", "1"),
             ("strftime", "1"),
+            # Grava cada pacote assim que chega (0.3.6). Sem isso o ffmpeg junta até 256 KB na
+            # memória, e um ffmpeg forçado a parar (link caído, tentando reconectar, não atende o
+            # SIGTERM) perdia esse fim: até 16 s numa rádio de 128 kbps (teste de 04/12/2026).
+            ("segment_format_options", "flush_packets=1"),
         ]
         pasta = self.pasta_ao_vivo
         if pasta is None:

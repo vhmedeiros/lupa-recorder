@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.5**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.6**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.5 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.6 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.4 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -211,7 +211,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.5 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.6 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -258,6 +258,8 @@ sudo journalctl -u lupa-recorder -n 40 --no-pager
 
 `<versão>` é o número no `pyproject.toml`. Se não bater, o instalador não troca a versão em uso.
 Se a release mudou o `packaging/` (serviços do systemd), rode antes `sudo ./packaging/bootstrap.sh`.
+Se mudou só o arquivo do serviço (como na 0.3.6), basta copiá-lo antes de reiniciar:
+`sudo install -m 0644 packaging/lupa-recorder.service /etc/systemd/system/ && sudo systemctl daemon-reload`.
 
 **Voltar** para uma versão que ainda está na máquina:
 
@@ -542,6 +544,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.6 | Reinício não perde mais o fim do bloco (`KillMode=mixed` + gravação imediata). **Exige copiar o arquivo do serviço** | #21 |
 | 0.3.5 | `consertar-catalogo`: mede de novo os blocos com registro errado | #20 |
 | 0.3.4 | Clipe de TV: som e imagem começam juntos, sem recomprimir | #19 |
 | 0.3.3 | O bloco ainda aberto não entra mais no catálogo antes da hora | #18 |

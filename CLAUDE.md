@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.5)
+## Mapa do código (0.3.6)
 
 | Módulo | Papel |
 |---|---|
@@ -53,6 +53,9 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
   `.ts`, ~1,4 s), **nunca** em `-ss` — com `-ss` o MP4 levava o bloco inteiro (0.2.5).
 - Clipe de TV em `.ts` (0.3.4): som e imagem começam juntos no quadro-chave anterior; a 2ª passada
   (`comando_alinhar`) **mede** o clipe pronto. Não calcule a sobra de som: muda a cada corte.
+- Parada do ffmpeg (0.3.6): **um** SIGTERM só. Dois seguidos fazem o ffmpeg sair sem gravar a
+  memória (até 256 KB por canal). Por isso o serviço usa `KillMode=mixed`, e o bloco grava cada
+  pacote na hora (`segment_format_options=flush_packets=1`) para quando ele precisa ser forçado.
 - Placa v4l2: x264 precisa de `format=yuv420p` (senão sai High 4:2:2, que navegador não toca);
   quadro-chave a cada 2 s (corte preciso).
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
