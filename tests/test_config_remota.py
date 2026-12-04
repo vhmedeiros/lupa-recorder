@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 
 import yaml
@@ -34,11 +35,45 @@ class SupervisorFalso:
 
 def _gerente(tmp_path, monkeypatch):
     SupervisorFalso.criados = []
-    monkeypatch.setattr(mod_gerente, "recuperar_orfaos", lambda *a, **k: type("R", (), {"recuperados": [], "descartados": []})())
+    monkeypatch.setattr(mod_gerente, "remuxar_orfaos", lambda *a, **k: [])
     tiers, tvs = {}, []
     g = GerenteDeFontes(tmp_path, None, tmp_path, None, tier_por_fonte=tiers, slugs_tv=tvs,
                         criar_supervisor=SupervisorFalso)
     return g, tiers, tvs
+
+
+async def test_recover_com_erro_nao_impede_o_canal_de_subir(tmp_path, monkeypatch):
+    g, _, _ = _gerente(tmp_path, monkeypatch)
+
+    def quebra(*a, **k):
+        raise RuntimeError("disco sumiu")
+
+    monkeypatch.setattr(mod_gerente, "remuxar_orfaos", quebra)
+    m = await g.aplicar([_fonte(1, "radio-a"), _fonte(2, "radio-b")])
+    assert m.adicionadas == ["radio-a", "radio-b"] and len(g.fontes) == 2
+
+
+async def test_recover_demorado_nao_atrasa_os_outros_canais(tmp_path, monkeypatch):
+    g, _, _ = _gerente(tmp_path, monkeypatch)
+    liberar = threading.Event()
+
+    def remuxar(_raiz, slug):
+        if slug == "radio-a":
+            liberar.wait(10)
+        return []
+
+    monkeypatch.setattr(mod_gerente, "remuxar_orfaos", remuxar)
+    tarefa = asyncio.create_task(g.aplicar([_fonte(1, "radio-a"), _fonte(2, "radio-b")]))
+    try:
+        for _ in range(200):
+            if g.fontes:
+                break
+            await asyncio.sleep(0.01)
+        assert [f.slug for f in g.fontes] == ["radio-b"]  # já grava enquanto a outra recupera
+    finally:
+        liberar.set()
+        await tarefa
+    assert len(g.fontes) == 2
 
 
 async def test_so_a_fonte_alterada_reinicia(tmp_path, monkeypatch):
