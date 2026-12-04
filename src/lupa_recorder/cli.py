@@ -378,6 +378,8 @@ async def _supervisionar_todas_as_fontes(cfg: Config, caminho_channels: Path) ->
             tier_por_fonte,
             stop_event,
             system_root=system_root,
+            watermark_high_system=cfg.agent.retention.watermark_high_system,
+            watermark_low_system=cfg.agent.retention.watermark_low_system,
             watermark_high=cfg.agent.retention.watermark_high_data,
             watermark_low=cfg.agent.retention.watermark_low_data,
         )
