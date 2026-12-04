@@ -127,18 +127,74 @@ async def test_laco_valida_grava_e_aplica(tmp_path, monkeypatch):
     assert pedidos == [None, 3]
 
 
-async def test_config_invalida_nao_aplica_e_reporta(tmp_path, monkeypatch):
-    g, _, _ = _gerente(tmp_path, monkeypatch)
-    await g.aplicar([_fonte(1, "radio-a")])
-    caminho = tmp_path / "channels.yaml"
+def _cfg(g):
     cfg = type("Cfg", (), {})()
     cfg.agent = type("A", (), {"lupa": type("L", (), {"url": "https://lupa", "recorder_key": "k"})()})()
     cfg.channels = ChannelsConfig(sources=g.fontes)
+    return cfg
+
+
+async def test_canal_errado_nao_derruba_os_outros(tmp_path, monkeypatch):
+    """0.3.12: antes, um canal errado fazia a máquina recusar a configuração inteira."""
+    g, _, _ = _gerente(tmp_path, monkeypatch)
+    await g.aplicar([_fonte(1, "radio-a")])
+    caminho = tmp_path / "channels.yaml"
+    cfg = _cfg(g)
     estado = EstadoConfig(versao_aplicada=1)
-    ruim = {"gerenciada": True, "versao": 2, "fontes": [{"id": 1, "slug": "radio-a", "kind": "radio", "protocol": "http"}]}
-    assert not await config_remota.sincronizar_uma_vez(cfg, g, caminho, estado, buscar_fn=lambda *a: (200, ruim))
-    assert estado.versao_aplicada == 1 and "url é obrigatória" in estado.erro
-    assert not caminho.exists() and g.fontes[0].url == "http://x/a"
+    fontes = [
+        {"id": 1, "slug": "radio-a", "kind": "radio", "protocol": "http"},  # sem link: errado
+        {"id": 2, "slug": "radio-b", "kind": "radio", "protocol": "http", "url": "http://x/b"},
+        {"id": 3, "slug": "radio-c", "kind": "radio", "protocol": "http"},  # novo e errado
+        {"id": 2, "slug": "radio-d", "kind": "radio", "protocol": "http", "url": "http://x/d"},  # id repetido
+    ]
+    assert await config_remota.sincronizar_uma_vez(
+        cfg, g, caminho, estado, buscar_fn=lambda *a: (200, {"gerenciada": True, "versao": 2, "fontes": fontes}))
+    # o canal que já gravava continua com a versão de antes; o novo bom entra; os outros ficam de fora
+    assert {f.slug: f.url for f in g.fontes} == {"radio-a": "http://x/a", "radio-b": "http://x/b"}
+    assert estado.versao_aplicada == 2
+    assert "radio-a: " in estado.erro and "continua com a configuração anterior" in estado.erro
+    assert "radio-c: " in estado.erro and "radio-d: " in estado.erro
+    assert [f["slug"] for f in yaml.safe_load(caminho.read_text())["sources"]] == ["radio-a", "radio-b"]
+
+
+async def test_lista_vazia_tira_todos_os_canais(tmp_path, monkeypatch):
+    g, _, _ = _gerente(tmp_path, monkeypatch)
+    await g.aplicar([_fonte(1, "radio-a")])
+    estado = EstadoConfig(versao_aplicada=1)
+    vazia = {"gerenciada": True, "versao": 2, "fontes": []}
+    assert await config_remota.sincronizar_uma_vez(_cfg(g), g, tmp_path / "c.yaml", estado, buscar_fn=lambda *a: (200, vazia))
+    assert g.fontes == [] and estado.erro == ""
+
+
+async def test_falha_ao_aplicar_aparece_na_lupa(tmp_path, monkeypatch):
+    g, _, _ = _gerente(tmp_path, monkeypatch)
+
+    async def quebra(_fontes):
+        raise RuntimeError("disco cheio")
+
+    g.aplicar = quebra
+    estado = EstadoConfig(versao_aplicada=1)
+    boa = {"gerenciada": True, "versao": 2, "fontes": [_fonte(1, "radio-a").model_dump(mode="json")]}
+    assert not await config_remota.sincronizar_uma_vez(_cfg(g), g, tmp_path / "c.yaml", estado, buscar_fn=lambda *a: (200, boa))
+    assert estado.versao_aplicada == 1 and "disco cheio" in estado.erro
+
+
+def test_gravar_yaml_nunca_deixa_a_maquina_sem_arquivo(tmp_path, monkeypatch):
+    """0.3.12: o arquivo de antes era renomeado e só depois o novo entrava no lugar."""
+    caminho = tmp_path / "channels.yaml"
+    caminho.write_text("sources: []\n")
+    vistos = []
+    troca_original = config_remota.os.replace
+
+    def troca(origem, destino):
+        vistos.append(caminho.exists())  # no instante de cada troca, o arquivo tem que existir
+        troca_original(origem, destino)
+
+    monkeypatch.setattr(config_remota.os, "replace", troca)
+    config_remota.gravar_yaml(caminho, ChannelsConfig(sources=[_fonte(1, "radio-a")]))
+    assert vistos and all(vistos)
+    assert (tmp_path / "channels.yaml.anterior").read_text() == "sources: []\n"
+    assert "radio-a" in caminho.read_text()
 
 
 async def test_nao_gerenciada_nao_mexe_em_nada(tmp_path, monkeypatch):

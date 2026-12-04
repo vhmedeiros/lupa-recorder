@@ -32,7 +32,7 @@ from lupa_recorder.catalog.models import (
     registrar_evento,
 )
 from lupa_recorder.catalog.recover import reconstruir_catalogo_da_fonte, recuperar_orfaos
-from lupa_recorder.config import Config, ConfigError
+from lupa_recorder.config import Config, ConfigError, carregar_canais_tolerante, load_agent_config
 from lupa_recorder.health.checks import (
     Status,
     checar_relogio,
@@ -291,9 +291,11 @@ def _comando_run(args: argparse.Namespace) -> int:
     # data de modificação dos arquivos de segmento em vez de olhar o log.
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    cfg = _carregar_config_ou_falhar(args)
+    cfg = _carregar_config_ou_falhar(args, tolerante=True)
     if cfg is None:
         return 1
+    for erro in cfg.erros_canais:
+        logging.error("channels.yaml: %s", erro)
 
     problemas = cfg.validate_environment()
     if problemas:
@@ -302,8 +304,9 @@ def _comando_run(args: argparse.Namespace) -> int:
         return 1
 
     if not cfg.channels.sources:
-        print("channels.yaml não tem nenhuma fonte cadastrada — nada pra gravar.", file=sys.stderr)
-        return 1
+        # 0.3.12: antes, saía com erro. Tirar o último canal pela Lupa impedia o próximo boot e,
+        # com ele, a chegada de uma configuração nova. Agora liga e espera a Lupa.
+        logging.warning("nenhum canal no channels.yaml: ligado, esperando a configuração da Lupa")
 
     # gate de relógio (plano §19 gap 2): um gravador com relógio errado nomeia os
     # segmentos na hora errada e a barra do dia fica mentindo — melhor não gravar.
@@ -390,7 +393,7 @@ async def _supervisionar_todas_as_fontes(cfg: Config, caminho_channels: Path) ->
 
     # Heartbeat, cortes de clipe e config vinda da Lupa — só com [lupa] no agent.toml.
     if cfg.agent.lupa is not None:
-        estado_config = EstadoConfig()
+        estado_config = EstadoConfig(erro="; ".join(cfg.erros_canais))
         tarefas.append(executar_loop_cortes(cfg, catalog_conn, stop_event))
         tarefas.append(
             executar_loop_heartbeat(
@@ -439,8 +442,14 @@ async def _supervisionar_todas_as_fontes(cfg: Config, caminho_channels: Path) ->
     return 0
 
 
-def _carregar_config_ou_falhar(args: argparse.Namespace) -> Config | None:
+def _carregar_config_ou_falhar(args: argparse.Namespace, *, tolerante: bool = False) -> Config | None:
+    """`tolerante` (só o `run`, 0.3.12): canal errado fica de fora em vez de impedir a partida."""
     try:
+        if tolerante:
+            canais, erros = carregar_canais_tolerante(_resolver_caminho_config(args.channels))
+            return Config(
+                agent=load_agent_config(_resolver_caminho_config(args.config)), channels=canais, erros_canais=erros
+            )
         return Config.load(
             _resolver_caminho_config(args.config), _resolver_caminho_config(args.channels)
         )
