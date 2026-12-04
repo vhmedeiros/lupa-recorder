@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.6**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.7**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.6 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.7 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.4 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -211,7 +211,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.6 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.7 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -379,7 +379,21 @@ A cada 5 min, a limpeza faz duas coisas.
 | `standard` | 5 dias | o segundo |
 | `background` | 2 dias | o primeiro |
 
+Blocos incompletos (`partial`) seguem o mesmo prazo. Canal que saiu da configuração guarda 7 dias.
+
 **2. Se o disco da gravação passar de 85%**, apaga até voltar a 70%, do mais antigo para o mais novo.
+Os canais removidos saem primeiro.
+
+**3. Limpa o resto** (desde a 0.3.7):
+
+| O quê | Quando sai |
+|---|---|
+| Miniaturas | Junto com o último bloco do dia |
+| Quarentena vazia | Na hora |
+| Quarentena com conteúdo | Com 7 dias |
+| Eventos do catálogo | Com 30 dias |
+
+`.part` e `.remux` com mais de 1 dia não são apagados: o `doctor` avisa.
 
 Blocos usados por um clipe em corte ficam protegidos. **Não apague blocos à mão.**
 
@@ -531,10 +545,6 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 ## 18. Limites conhecidos
 
-- **Blocos recuperados (`partial`) não são apagados pela limpeza.** São poucos, um por canal a cada
-  queda, mas se acumulam.
-- **Miniaturas não são apagadas.** O `system_root` cresce aos poucos; acompanhe com
-  `sudo du -sh /var/lib/lupa-recorder/thumbs`.
 - **`watermark_high_system` e `watermark_low_system` não têm efeito.** Só o disco da gravação é vigiado.
 - **Precisa de um canal para ligar**, mesmo que a Lupa vá gerenciar.
 - `POST /v1/clip`, `POST /v1/scan` e os comandos de DVB existem, mas não funcionam. O corte usado é o
@@ -544,6 +554,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.7 | Limpeza de `partial`, miniaturas, quarentena, eventos e canais removidos; `doctor` avisa sobras | #22 |
 | 0.3.6 | Reinício não perde mais o fim do bloco (`KillMode=mixed` + gravação imediata). **Exige copiar o arquivo do serviço** | #21 |
 | 0.3.5 | `consertar-catalogo`: mede de novo os blocos com registro errado | #20 |
 | 0.3.4 | Clipe de TV: som e imagem começam juntos, sem recomprimir | #19 |

@@ -262,3 +262,23 @@ def test_rodar_todas_e_resumo(monkeypatch):
 def test_linha_de_evento_verde():
     cs = [checks.Checagem("a", Status.ok, ""), checks.Checagem("b", Status.aviso, "")]
     assert linha_de_evento(cs).startswith("doctor: verde")
+
+
+def test_doctor_avisa_sobras_antigas_sem_apagar(tmp_path):
+    import os
+    import time
+
+    cfg = _cfg_minima(tmp_path)
+    pasta = cfg.agent.paths.data_root / "radio-x" / "2026-12-01"
+    pasta.mkdir(parents=True)
+    velho, novo = pasta / "100000.ts.part", pasta / "100400.ts.part"
+    velho.write_bytes(b"x")
+    novo.write_bytes(b"x")
+    dois_dias = time.time() - 2 * 24 * 3600
+    os.utime(velho, (dois_dias, dois_dias))
+
+    [c] = checks.checar_sobras(cfg)
+    assert c.status == Status.aviso and "1 .part/.remux" in c.detalhe
+    assert velho.exists()  # só avisa
+    velho.unlink()
+    assert checks.checar_sobras(cfg)[0].status == Status.ok

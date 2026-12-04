@@ -120,13 +120,18 @@ class ResultadoRecover:
     falhas: list[Path] = field(default_factory=list)  # arquivo mantido (no lugar ou em quarentena)
 
 
-def _por_em_quarentena(orfao: Path) -> None:
+def _por_em_quarentena(orfao: Path) -> str:
+    """Arquivo vazio não tem o que guardar (decisão de 04/12/2026): é apagado."""
+    if orfao.stat().st_size == 0:
+        orfao.unlink()
+        return "arquivo vazio, apagado"
     destino = orfao.with_name(orfao.name + SUFIXO_QUARENTENA)
     n = 1
     while destino.exists():  # nunca escreve por cima de outro arquivo guardado
         n += 1
         destino = orfao.with_name(f"{orfao.name}.{n}{SUFIXO_QUARENTENA}")
     orfao.rename(destino)
+    return "arquivo em quarentena"
 
 
 def remuxar_orfaos(data_root: Path, slug: str, *, remuxer=remuxar_sync) -> list[ItemRecover]:
@@ -141,8 +146,7 @@ def remuxar_orfaos(data_root: Path, slug: str, *, remuxer=remuxar_sync) -> list[
             itens.append(ItemRecover(orfao, erro=f"{exc} — arquivo mantido para nova tentativa"))
         except RemuxError as exc:
             try:
-                _por_em_quarentena(orfao)
-                erro = f"{exc} — arquivo em quarentena"
+                erro = f"{exc} — {_por_em_quarentena(orfao)}"
             except OSError as exc_rename:
                 erro = f"{exc} — arquivo mantido (quarentena falhou: {exc_rename})"
             itens.append(ItemRecover(orfao, erro=erro))
