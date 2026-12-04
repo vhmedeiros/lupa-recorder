@@ -111,6 +111,7 @@ def _supervisor(source_overrides=None, data_root=None, **kwargs):
         watchdog_timeout_s=kwargs.pop("watchdog_timeout_s", 10.0),
         poll_interval_s=kwargs.pop("poll_interval_s", 2.0),
         sigterm_grace_s=kwargs.pop("sigterm_grace_s", 0.05),  # real, mas curto — não fake
+        segundo_pedido_grace_s=kwargs.pop("segundo_pedido_grace_s", 0.05),
         **kwargs,
     )
 
@@ -165,12 +166,14 @@ class TestCicloWatchdog:
             watchdog_timeout_s=10.0,
             poll_interval_s=2.0,
             sigterm_grace_s=0.02,
+            segundo_pedido_grace_s=0.02,
         )
 
         resultado = await sup._ciclo(asyncio.Event())
 
         assert resultado.motivo == MotivoParada.travado
-        assert processos_criados[0].sinais == [signal.SIGTERM, signal.SIGKILL]
+        # dois pedidos de parada e só então o forçado (0.3.11)
+        assert processos_criados[0].sinais == [signal.SIGTERM, signal.SIGTERM, signal.SIGKILL]
 
     async def test_segmento_novo_reseta_o_relogio_do_watchdog(self, tmp_path, monkeypatch):
         # progresso contínuo (um segmento novo a cada poll, acompanhando o relógio) não
@@ -553,3 +556,26 @@ class TestIntegracaoComThumbnails:
 
         assert chamadas_extrator == []
         conn.close()
+
+
+class ProcessoQueSoVeOSegundoPedido(ProcessoFalso):
+    """Como o ffmpeg lendo um HLS de pedaços de 10 s: o 1º pedido só seria visto no próximo dado."""
+
+    def send_signal(self, sig: int) -> None:
+        self.sinais.append(sig)
+        if self.sinais.count(signal.SIGTERM) >= 2 or sig == signal.SIGKILL:
+            self.returncode = -sig
+            self._morreu.set()
+
+
+async def test_segundo_pedido_para_sem_forcar(tmp_path):
+    """Achado de campo 04/12/2026 (tv-camara): forçada a parar em quase todo reinício."""
+    from lupa_recorder.catalog.db import conectar
+    from lupa_recorder.catalog.models import listar_eventos
+
+    conn = conectar(tmp_path / "c.sqlite3")
+    processo = ProcessoQueSoVeOSegundoPedido()
+    sup = _supervisor(data_root=tmp_path, catalog_conn=conn, sigterm_grace_s=0.02, segundo_pedido_grace_s=0.5)
+    await sup._matar(processo)
+    assert processo.sinais == [signal.SIGTERM, signal.SIGTERM]
+    assert listar_eventos(conn, source_slug="radio-teste") == []  # não conta como parada forçada
