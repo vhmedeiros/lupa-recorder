@@ -239,3 +239,77 @@ def test_vtt_com_os_jpg_do_legado(tmp_path):
     assert "14:00:07.000 --> 14:04:07.000" in vtt
     assert "2026-12-02/legado/20261202140007.jpg?e=1&s=x" in vtt
     assert "20261202140407" not in vtt
+
+
+# ── 0.1.10: arquivo recusado, ffprobe lento e dias antigos ───────────────────
+
+def test_arquivo_ilegivel_nao_e_medido_de_novo_a_cada_volta(tmp_path):
+    canal = _canal(tmp_path)
+    hoje = date.today().isoformat()
+    f = _bloco(Path(canal.pasta_do_dia(hoje)), "14.00.00-14.04.00.mp4", 120)
+    conn = conectar(tmp_path / "cat.sqlite3")
+    medidos = []
+
+    def medir(arq, kind):
+        medidos.append(arq.name)
+        return None  # o ffprobe não lê
+
+    recusados = {}
+    for _ in range(3):
+        assert ciclo(conn, canal, medir_fn=medir, recusados=recusados) == 0
+    assert medidos == ["14.00.00-14.04.00.mp4"]  # uma vez só, não a cada volta
+    # o arquivo mudou (o legado regravou): tenta de novo
+    _bloco(f.parent, f.name, 100, tamanho=2000)
+    ciclo(conn, canal, medir_fn=medir, recusados=recusados)
+    assert len(medidos) == 2
+
+
+def test_ffprobe_que_demora_nao_derruba_a_volta(tmp_path):
+    import subprocess
+
+    from lupa_leitor.indexador import medir
+
+    def rodar_lento(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+
+    assert medir(tmp_path / "a.mp4", "tv", ffprobe="ffprobe", rodar=rodar_lento) is None
+
+
+def test_bloco_com_horario_repetido_fica_de_fora_sem_voltar_a_cada_volta(tmp_path):
+    canal = _canal(tmp_path)
+    pasta = Path(canal.pasta_do_dia(date.today().isoformat()))
+    a = _bloco(pasta, "14.00.00-14.04.00.mp4", 120)
+    b = _bloco(pasta, "14.04.00-14.08.00.mp4", 120)
+    os.utime(b, (a.stat().st_mtime, a.stat().st_mtime))  # mesmo fim e mesma duração = mesmo início
+    conn = conectar(tmp_path / "cat.sqlite3")
+    medidos = []
+
+    def medir(arq, kind):
+        medidos.append(arq.name)
+        return Medida(237.5, [0.0])
+
+    recusados = {}
+    assert ciclo(conn, canal, medir_fn=medir, recusados=recusados) == 1
+    ciclo(conn, canal, medir_fn=medir, recusados=recusados)
+    assert len(medidos) == 2 and len(recusados) == 1
+
+
+def test_dia_antigo_apagado_pelo_legado_vira_apagado_no_catalogo(tmp_path):
+    from lupa_leitor.indexador import IndexadorCanal, dias_antigos
+    from lupa_recorder.catalog.models import Segment, inserir_segmento
+
+    canal = _canal(tmp_path)
+    conn = conectar(tmp_path / "cat.sqlite3")
+    antigo = (date.today() - timedelta(days=5)).isoformat()
+    inserir_segmento(conn, Segment(source_slug="tv-band", path=str(tmp_path / "sumiu.mp4"),
+                                   started_at=f"{antigo}T10:00:00", bytes=1, duration_ms=240_000))
+    conn.commit()
+    ontem = (date.today() - timedelta(days=1)).isoformat()
+    assert dias_antigos(conn, "tv-band", ontem) == [antigo]
+    conn.close()
+
+    indexador = IndexadorCanal(canal, tmp_path / "cat.sqlite3", medir_fn=lambda *a: None)
+    indexador._um_ciclo()  # 1ª volta: confere o dia antigo
+    conn = conectar(tmp_path / "cat.sqlite3")
+    assert listar_segmentos_do_dia(conn, "tv-band", antigo, incluir_purgados=True)[0].state == SegmentState.purged
+    assert dias_antigos(conn, "tv-band", ontem) == []
