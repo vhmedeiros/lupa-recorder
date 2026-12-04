@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.13**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.14**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.13 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.14 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.4 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -213,7 +213,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.13 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.14 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -483,6 +483,7 @@ Base: `[lupa].url` + `/api/recorders/me`. Cabeçalho: `X-Recorder-Key`.
 | `GET /config?desde=<n>` | configuração nova, ou 204 |
 | `GET /clip-jobs/next` | próximo corte, ou 204 |
 | `POST /clip-jobs/...` | endereços de envio, resultado ou falha |
+| `POST /clip-jobs/<id>/renovar` | a cada minuto durante o corte: "ainda estou nele" (0.3.14) |
 
 ### Servidor de vídeo (`:8383`)
 
@@ -555,6 +556,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.14 | Corte longo não volta para a fila: o gravador renova o prazo a cada minuto | #29 |
 | 0.3.13 | Limite do disco do sistema passa a valer: apaga as miniaturas mais antigas | #28 |
 | 0.3.12 | Configuração nunca trava o gravador: liga sem canais, canal errado não derruba os outros, `channels.yaml` sempre presente | #27 |
 | 0.3.11 | Canal de HLS não é mais forçado a parar: um 2º pedido de parada antes de forçar | #26 |
