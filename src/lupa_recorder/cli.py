@@ -14,7 +14,7 @@ import os
 import signal
 import sys
 import tempfile
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from lupa_recorder import __version__
@@ -22,6 +22,7 @@ from lupa_recorder.bench import escrever as escrever_bench
 from lupa_recorder.bench import rodar_bench
 from lupa_recorder.capture.fatias import preencher_pendentes as preencher_fatias_pendentes
 from lupa_recorder.capture.gerente import GerenteDeFontes
+from lupa_recorder.catalog.consertar import achar_errados, consertar, copiar_catalogo
 from lupa_recorder.catalog.db import conectar
 from lupa_recorder.catalog.models import (
     Event,
@@ -109,6 +110,13 @@ def _montar_parser() -> argparse.ArgumentParser:
     p_recover = sub.add_parser("recover", help="Varre .part órfão e reconstrói o catálogo.")
     p_recover.add_argument("--config", default="agent.toml")
     p_recover.add_argument("--channels", default="channels.yaml")
+
+    p_consertar = sub.add_parser(
+        "consertar-catalogo", help="Mede de novo os blocos com registro errado (sem --aplicar, só mostra)."
+    )
+    p_consertar.add_argument("--config", default="agent.toml")
+    p_consertar.add_argument("--channels", default="channels.yaml")
+    p_consertar.add_argument("--aplicar", action="store_true", help="Copia o catálogo e grava o conserto.")
 
     p_bench = sub.add_parser("bench", help="Mede a capacidade da máquina → system_root/bench.json.")
     p_bench.add_argument("--config", default="agent.toml")
@@ -486,6 +494,34 @@ def _comando_recover(args: argparse.Namespace) -> int:
     return 0
 
 
+def _comando_consertar_catalogo(args: argparse.Namespace) -> int:
+    cfg = _carregar_config_ou_falhar(args)
+    if cfg is None:
+        return 1
+    caminho_db = cfg.agent.paths.system_root / NOME_ARQUIVO_CATALOGO
+    if not caminho_db.exists():
+        print("Catálogo ainda não existe.", file=sys.stderr)
+        return 1
+
+    conn = conectar(caminho_db)
+    try:
+        # canal removido fica de fora: sem o cadastro não dá para saber se era TV ou rádio
+        slugs = {f.slug for f in cfg.channels.sources}
+        errados = [e for e in achar_errados(conn) if e[0].source_slug in slugs]
+        print(f"{len(errados)} registro(s) errado(s).")
+        if not args.aplicar or not errados:
+            return 0
+        copia = caminho_db.with_name(f"catalog-antes-do-conserto-{datetime.now():%Y%m%d-%H%M%S}.sqlite3")
+        copiar_catalogo(conn, copia)
+        print(f"Cópia: {copia}")
+        slugs_tv = {f.slug for f in cfg.channels.sources if f.kind == "tv"}
+        r = consertar(conn, errados, slugs_tv)
+        print(f"{r.consertados} consertado(s), {r.sem_medida} sem medida (mantidos como estavam).")
+    finally:
+        conn.close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _montar_parser()
     args = parser.parse_args(argv)
@@ -496,6 +532,7 @@ def main(argv: list[str] | None = None) -> int:
         "run": _comando_run,
         "status": _comando_status,
         "recover": _comando_recover,
+        "consertar-catalogo": _comando_consertar_catalogo,
         "bench": _comando_bench,
     }
     if args.comando in comandos:
