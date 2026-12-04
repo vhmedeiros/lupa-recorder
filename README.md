@@ -556,7 +556,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
-| 0.3.15 | Fila de cortes: um pedido esperando o bloco fechar não segura os outros (até 3 juntos); espera de um bloco inteiro + 2 min | #31 |
+| 0.3.15 | Fila de cortes: um pedido esperando o bloco fechar não segura os outros (até 6 juntos); rádio do Leitor espera até 24 min | #31 |
 | 0.3.14 | Corte longo não volta para a fila: o gravador renova o prazo a cada minuto | #29 |
 | 0.3.13 | Limite do disco do sistema passa a valer: apaga as miniaturas mais antigas | #28 |
 | 0.3.12 | Configuração nunca trava o gravador: liga sem canais, canal errado não derruba os outros, `channels.yaml` sempre presente | #27 |

@@ -289,10 +289,10 @@ async def test_destino_vm1_completa_a_url_relativa_com_a_da_lupa(ambiente):
 
 
 def test_espera_maxima_cobre_um_bloco_inteiro():
-    """0.3.15: o rádio do Leitor tem blocos de 10 min; 6 min de espera não bastavam."""
+    """0.3.15: o rádio do Leitor tem blocos de 10 min; 6 min de espera não bastavam (agora 24)."""
     radio_leitor = SourceConfig(id=1, slug="r", kind="radio", protocol="http", url="http://x", segment_seconds=600)
     tv = SourceConfig(id=2, slug="t", kind="tv", protocol="hls", url="http://x")
-    assert clipes.espera_maxima_s(radio_leitor) == 12 * 60
+    assert clipes.espera_maxima_s(radio_leitor) == 24 * 60
     assert clipes.espera_maxima_s(tv) == clipes.ESPERA_MAX_S  # 6 min, como antes
 
 
