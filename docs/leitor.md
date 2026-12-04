@@ -122,6 +122,7 @@ Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # o
 | 0.1.2 | #11 | Indexa **hoje primeiro**, do mais novo ao mais antigo; para o canal no meio do lote; instalador reconstrói o pacote sempre |
 | 0.1.3 | #12 | Dia no **fuso da Lupa** (BOV06 em UTC−4: às 00:40 de Brasília o Estúdio via "0% do dia"); instalador acha a Tailscale em Program Files |
 | 0.1.4 | #13 | Rolo de quadros do Estúdio com os `.jpg` do legado |
+| 0.1.5 | #30 | Núcleo do gravador 0.3.14: canal errado vindo da Lupa não derruba os outros (0.3.12); corte longo não volta para a fila (0.3.14) |
 
 ## Validação
 
