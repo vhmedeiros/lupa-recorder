@@ -40,7 +40,7 @@ Plano, andamento e passo a passo (instalar, cadastrar, atualizar): `Lupa/docs/gr
 D:\Sistema\ftp\arquivos\<origem>\<AAAA-MM-DD>\<canal>\
     stream-133-953792.mp4      ← o ffmpeg do legado escrevendo (ignorado)
     21.40.00-21.44.00.mp4      ← bloco fechado e renomeado (início-fim, arredondado ao minuto)
-    21.40.00-21.44.00.jpg      ← miniatura do legado (ignorada)
+    21.40.00-21.44.00.jpg      ← miniatura do legado (usada no rolo de quadros)
 ```
 - **`<origem>`:** `stream` ou o IP do encoder.
 - **`<canal>`:** o nome (ex.: `Band`) ou o **id do veículo no banco do legado** (ex.: `45195`).
