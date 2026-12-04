@@ -260,3 +260,33 @@ hmac_secret = "segredo-com-mais-de-16-caracteres"
     cfg = Config.load(agent_toml, channels_yaml)
 
     assert cfg.validate_environment() == []
+
+
+def test_partida_tolerante_deixa_de_fora_so_o_canal_errado(tmp_path):
+    """0.3.12: um canal errado no channels.yaml não impede a máquina de ligar e gravar os outros."""
+    from lupa_recorder.config import carregar_canais_tolerante
+
+    caminho = tmp_path / "channels.yaml"
+    caminho.write_text(
+        "sources:\n"
+        "  - {id: 1, slug: radio-a, kind: radio, protocol: http, url: 'http://x/a'}\n"
+        "  - {id: 2, slug: radio-b, kind: radio, protocol: http}\n"
+    )
+    canais, erros = carregar_canais_tolerante(caminho)
+    assert [c.slug for c in canais.sources] == ["radio-a"]
+    assert len(erros) == 1 and erros[0].startswith("radio-b: ")
+    caminho.write_text("sources: []\n")
+    assert carregar_canais_tolerante(caminho) == (canais.__class__(sources=[]), [])
+
+
+def test_leitor_tambem_valida_canal_por_canal():
+    from lupa_leitor.config import CanaisConfig
+    from lupa_recorder.config import validar_canais
+
+    canais, erros = validar_canais(
+        [{"id": 1, "slug": "tv-a", "kind": "tv", "protocol": "pasta_legado", "pasta": "D:/x/{data}/a"},
+         {"id": 2, "slug": "tv-b", "kind": "tv", "protocol": "hls", "url": "http://x"}],
+        modelo=CanaisConfig,
+    )
+    assert isinstance(canais, CanaisConfig) and [c.slug for c in canais.sources] == ["tv-a"]
+    assert erros[0].startswith("tv-b: ")  # o leitor recusa origem de gravação

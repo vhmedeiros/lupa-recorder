@@ -4,8 +4,9 @@ Desde 01/12/2026 a Lupa tem a tela de Gravadores: com "Gerenciar pela Lupa" liga
 ela é a dona das fontes. Este laço:
 
 1. pergunta a versão (`?desde=<versão aplicada>`: 204 = nada mudou, barato);
-2. valida a lista com as MESMAS regras do `channels.yaml` (`ChannelsConfig`) — inválida, não
-   aplica nada e reporta o erro no heartbeat (a Lupa mostra);
+2. valida **canal por canal** com as MESMAS regras do `channels.yaml` (0.3.12). Canal errado não
+   derruba os outros: se já existia, continua com a versão anterior; se é novo, fica de fora. O
+   erro vai no heartbeat (a Lupa mostra);
 3. grava o `channels.yaml` (o anterior vira `channels.yaml.anterior`) — se a Lupa sumir, a
    máquina reinicia com a última configuração boa;
 4. aplica só a diferença (`GerenteDeFontes.aplicar`): só a fonte alterada reinicia.
@@ -20,16 +21,16 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
-from pydantic import ValidationError
 
 from lupa_recorder import __version__
-from lupa_recorder.config import ChannelsConfig, Config
+from lupa_recorder.config import ChannelsConfig, Config, validar_canais
 
 logger = logging.getLogger(__name__)
 
@@ -62,18 +63,10 @@ def buscar(url_base: str, chave: str, desde: int | None, *, abrir=urllib.request
         return exc.code, {}
 
 
-def mensagem_de_erro(exc: ValidationError) -> str:
-    """Erro de validação legível na tela da Lupa (sem o ruído do pydantic)."""
-    partes = []
-    for e in exc.errors():
-        onde = ".".join(str(p) for p in e.get("loc", ()) if p != "sources")
-        msg = str(e.get("msg", "")).removeprefix("Value error, ")
-        partes.append(f"{onde}: {msg}" if onde else msg)
-    return "; ".join(partes)
-
-
 def gravar_yaml(caminho: Path, channels: ChannelsConfig) -> None:
-    """Escrita atômica; a versão anterior fica em `channels.yaml.anterior`."""
+    """Escrita atômica; uma cópia da versão anterior fica em `channels.yaml.anterior`. Nunca há um
+    instante sem o arquivo (0.3.12: antes, o atual era renomeado e só depois o novo entrava; uma
+    queda nesse meio deixava a máquina sem canais no boot)."""
     dados = {"sources": [f.model_dump(mode="json", exclude_none=True) for f in channels.sources]}
     texto = (
         "# GERADO PELA LUPA (Gravadores → \"Gerenciar pela Lupa\"). Edições à mão aqui são\n"
@@ -82,9 +75,12 @@ def gravar_yaml(caminho: Path, channels: ChannelsConfig) -> None:
         + yaml.safe_dump(dados, allow_unicode=True, sort_keys=False)
     )
     temporario = caminho.with_name(caminho.name + ".novo")
-    temporario.write_text(texto, encoding="utf-8")
+    with open(temporario, "w", encoding="utf-8") as arquivo:
+        arquivo.write(texto)
+        arquivo.flush()
+        os.fsync(arquivo.fileno())
     if caminho.exists():
-        os.replace(caminho, caminho.with_name(caminho.name + ".anterior"))
+        shutil.copy2(caminho, caminho.with_name(caminho.name + ".anterior"))
     os.replace(temporario, caminho)
 
 
@@ -98,12 +94,9 @@ async def sincronizar_uma_vez(cfg: Config, gerente, caminho: Path, estado: Estad
     versao = corpo.get("versao")
     if versao == estado.versao_aplicada:
         return False
-    try:
-        novo = modelo(sources=corpo.get("fontes", []))
-    except ValidationError as exc:
-        estado.erro = mensagem_de_erro(exc)
-        logger.error("config da Lupa v%s inválida — nada aplicado: %s", versao, estado.erro)
-        return False
+    novo, erros = validar_canais(corpo.get("fontes", []), cfg.channels.sources, modelo=modelo)
+    if erros:
+        logger.error("config da Lupa v%s: %d canal(is) com erro — %s", versao, len(erros), "; ".join(erros))
 
     try:
         gravar_yaml(caminho, novo)
@@ -111,10 +104,16 @@ async def sincronizar_uma_vez(cfg: Config, gerente, caminho: Path, estado: Estad
         estado.erro = f"não consegui gravar {caminho}: {exc}"
         logger.error("config da Lupa v%s não aplicada — %s", versao, estado.erro)
         return False
-    mudancas = await gerente.aplicar(novo.sources)
+    try:
+        mudancas = await gerente.aplicar(novo.sources)
+    except Exception as exc:
+        # 0.3.12: antes, esta falha só ia para o log; a Lupa achava que ainda estava aplicando
+        estado.erro = f"falha ao aplicar a configuração v{versao}: {exc}"
+        logger.exception("config da Lupa v%s: falha ao aplicar", versao)
+        return False
     cfg.channels = novo  # heartbeat, cortes e HTTP local leem daqui
     estado.versao_aplicada = versao
-    estado.erro = ""
+    estado.erro = "; ".join(erros)
     if not mudancas.vazia:
         logger.warning(
             "config da Lupa v%s aplicada — novas: %s; alteradas: %s; removidas: %s",

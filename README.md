@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.11**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.12**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.11 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.12 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.4 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -96,7 +96,8 @@ assinado. Nenhuma porta precisa ser aberta no roteador.
 | Acaba a luz | Ao voltar, recupera os blocos incompletos e retoma |
 | O catálogo se perde | É refeito pelos nomes dos arquivos (`recover`) |
 | O disco enche | Apaga os blocos mais antigos e menos importantes (seção 10) |
-| A Lupa manda configuração errada | Não aplica nada; o erro aparece na Lupa |
+| A Lupa manda um canal errado | Aplica os outros; o canal errado fica como estava (ou de fora, se é novo) e o erro aparece na Lupa |
+| Nenhum canal ou canal errado no `channels.yaml` | Liga assim mesmo: grava os canais bons e espera a configuração da Lupa |
 | O relógio está mais de 2 s errado | Não começa a gravar, para não gravar com a hora errada |
 
 A regra do projeto não é "nunca falhar". É **perceber a falha e voltar sozinho**.
@@ -212,7 +213,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.11 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.12 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -555,6 +556,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.12 | Configuração nunca trava o gravador: liga sem canais, canal errado não derruba os outros, `channels.yaml` sempre presente | #27 |
 | 0.3.11 | Canal de HLS não é mais forçado a parar: um 2º pedido de parada antes de forçar | #26 |
 | 0.3.10 | O gravador para em ~2 s (levava de 11 a 40 s; o serviço só espera 30 s) | #25 |
 | 0.3.9 | Defeitos no conteúdo (sem som, imagem preta ou parada) e avisos do ffmpeg na Lupa | #24 |

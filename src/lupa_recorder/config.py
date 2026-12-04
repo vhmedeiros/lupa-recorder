@@ -10,13 +10,14 @@ filesystem real em todo teste unitário.
 from __future__ import annotations
 
 import shutil
+import typing
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -394,6 +395,62 @@ class ChannelsConfig(BaseModel):
         return self
 
 
+def _erro_curto(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        return "; ".join(str(e.get("msg", "")).removeprefix("Value error, ") for e in exc.errors())
+    return str(exc)
+
+
+def validar_canais(lista: list, atuais: list | None = None, *, modelo: type[BaseModel] = ChannelsConfig):
+    """Valida canal por canal (0.3.12): um canal errado não derruba os outros.
+
+    - canal inválido que já existia (mesmo slug em `atuais`): continua com a versão de antes,
+      que está gravando — a gravação nunca para por causa de uma edição errada;
+    - canal inválido novo: fica de fora;
+    - id ou slug repetido: fica o primeiro.
+
+    Devolve `(modelo com os canais bons, lista de erros legíveis)`."""
+    tipo_do_canal = typing.get_args(modelo.model_fields["sources"].annotation)[0]
+    anteriores = {c.slug: c for c in (atuais or [])}
+    validos, erros, ids, slugs = [], [], set(), set()
+    for bruto in lista or []:
+        nome = bruto.get("slug", "?") if isinstance(bruto, dict) else "?"
+        try:
+            canal = tipo_do_canal.model_validate(bruto)
+        except Exception as exc:
+            if nome in anteriores:
+                canal = anteriores[nome]
+                erros.append(f"{nome}: {_erro_curto(exc)} (continua com a configuração anterior)")
+            else:
+                erros.append(f"{nome}: {_erro_curto(exc)} (canal não aplicado)")
+                continue
+        if canal.id in ids or canal.slug in slugs:
+            erros.append(f"{canal.slug}: id ou identificador repetido (canal não aplicado)")
+            continue
+        ids.add(canal.id)
+        slugs.add(canal.slug)
+        validos.append(canal)
+    return modelo(sources=validos), erros
+
+
+def carregar_canais_tolerante(path: Path | str = NOME_ARQUIVO_CHANNELS) -> tuple[ChannelsConfig, list[str]]:
+    """Para o `run` (0.3.12): canal errado no arquivo não impede a máquina de ligar e gravar os
+    outros. O `doctor` continua estrito (`load_channels_config`): ele deve apontar o erro."""
+    path = Path(path)
+    if not path.exists():
+        raise ConfigError(
+            f"{path} não existe. Copie channels.yaml.example pra {path} e cadastre as fontes "
+            "desta máquina."
+        )
+    try:
+        bruto = yaml.safe_load(path.read_text()) or {}
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path} inválido: {exc}") from exc
+    if not isinstance(bruto, dict):
+        raise ConfigError(f"{path} inválido: esperava `sources:` no topo")
+    return validar_canais(bruto.get("sources") or [])
+
+
 def load_channels_config(path: Path | str = NOME_ARQUIVO_CHANNELS) -> ChannelsConfig:
     path = Path(path)
     if not path.exists():
@@ -414,6 +471,8 @@ def load_channels_config(path: Path | str = NOME_ARQUIVO_CHANNELS) -> ChannelsCo
 class Config(BaseModel):
     agent: AgentConfig
     channels: ChannelsConfig
+    # Canais com erro no channels.yaml, deixados de fora no `run` (0.3.12). Vão para a Lupa.
+    erros_canais: list[str] = Field(default_factory=list, exclude=True)
 
     model_config = {"arbitrary_types_allowed": True}
 
