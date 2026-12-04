@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.7**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.8**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.7 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.8 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.4 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -211,7 +211,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.7 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.8 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -476,7 +476,7 @@ Base: `[lupa].url` + `/api/recorders/me`. Cabeçalho: `X-Recorder-Key`.
 
 | Rota | Uso |
 |---|---|
-| `POST /heartbeat` | versões, discos, relógio e situação de cada canal |
+| `POST /heartbeat` | versões, discos, relógio e situação de cada canal; desde a 0.3.8, também processador, memória, espaço, resultado do `doctor` e problemas de cada canal (sem nenhum link) |
 | `GET /config?desde=<n>` | configuração nova, ou 204 |
 | `GET /clip-jobs/next` | próximo corte, ou 204 |
 | `POST /clip-jobs/...` | endereços de envio, resultado ou falha |
@@ -554,6 +554,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.8 | Heartbeat leva a saúde do gravador para a tela Gravadores da Lupa | #23 |
 | 0.3.7 | Limpeza de `partial`, miniaturas, quarentena, eventos e canais removidos; `doctor` avisa sobras | #22 |
 | 0.3.6 | Reinício não perde mais o fim do bloco (`KillMode=mixed` + gravação imediata). **Exige copiar o arquivo do serviço** | #21 |
 | 0.3.5 | `consertar-catalogo`: mede de novo os blocos com registro errado | #20 |

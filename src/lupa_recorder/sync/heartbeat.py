@@ -90,6 +90,7 @@ def montar_payload(
     hoje: str | None = None,
     estado_config: dict | None = None,
     extras: dict | None = None,
+    saude: dict | None = None,
 ) -> dict:
     hoje = hoje or date.today().isoformat()
     fontes = []
@@ -115,6 +116,8 @@ def montar_payload(
                 # config completa (0.3.0): a Lupa importa as fontes do YAML local para a tela
                 # de Gravadores, e mostra o que a máquina está usando de fato.
                 "config": fonte.model_dump(mode="json", exclude_none=True),
+                # 0.3.8: reinícios, paradas forçadas e último erro (sync/saude.py)
+                **({"problemas": saude["fontes"].get(fonte.slug)} if saude else {}),
             }
         )
     paths = cfg.agent.paths
@@ -128,6 +131,7 @@ def montar_payload(
         "fontes": fontes,
         **(estado_config or {"config_versao": None, "config_erro": ""}),
         "agente": "lupa-recorder",
+        **({"saude": {k: v for k, v in saude.items() if k != "fontes"}} if saude else {}),
         # o Lupa Leitor sobrescreve: agente/agent_version próprios, disco do legado, descobertos
         **(extras or {}),
     }
@@ -158,7 +162,9 @@ async def executar_loop(
     sleep=asyncio.sleep,
     estado_config: Callable[[], dict] | None = None,
     extras: Callable[[], dict] | None = None,
+    saude=None,
 ) -> None:
+    """`saude`: um `ColetorDeSaude` (só o gravador passa; o leitor não)."""
     lupa = cfg.agent.lupa
     if lupa is None:
         logger.info("heartbeat desligado: sem seção [lupa] no agent.toml")
@@ -168,10 +174,17 @@ async def executar_loop(
     while not stop_event.is_set():
         try:
             offset = await asyncio.to_thread(_offset_relogio_ms)
+            dados_saude = None
+            if saude is not None:
+                try:
+                    dados_saude = await saude.coletar(conn)
+                except Exception:
+                    # sem a saúde o heartbeat ainda vai: é ele que diz à Lupa que a máquina está viva
+                    logger.exception("heartbeat: não consegui medir a saúde do gravador")
             payload = montar_payload(
                 cfg, conn, estados(), versao_ffmpeg=versao_ffmpeg, offset_ms=offset,
                 estado_config=estado_config() if estado_config else None,
-                extras=extras() if extras else None,
+                extras=extras() if extras else None, saude=dados_saude,
             )
             await asyncio.to_thread(enviar_fn, lupa.url, lupa.recorder_key, payload)
             if falhas_seguidas:
