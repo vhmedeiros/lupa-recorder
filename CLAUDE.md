@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.12)
+## Mapa do código (0.3.13)
 
 | Módulo | Papel |
 |---|---|
@@ -36,7 +36,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
 | `capture/gerente.py` | `GerenteDeFontes`: sobe/para/troca **um** canal sem tocar nos outros (`aplicar(novas)`) |
 | `capture/fatias.py` | Índice de quadros-chave → playlist em pedaços de ~6 s (`#EXT-X-BYTERANGE`) |
 | `catalog/*` | SQLite dos blocos (`db`, `models`), `recover` de `.part` órfão (nunca apaga o que falhou: mantém o `.part` ou renomeia para `.quarentena`) |
-| `retention/gc.py` | Limpeza por prazo (tier) e por pressão de disco |
+| `retention/gc.py` | Limpeza por prazo (tier) e por pressão de disco. Disco do sistema (0.3.13): apaga miniaturas, do dia mais antigo para o mais novo, nunca as de hoje nem o catálogo |
 | `thumbs/*` | Miniaturas (sprites + VTT) dos canais de TV |
 | `http/*` | Servidor local `:8383` (127.0.0.1 + Tailscale): playlist do dia, blocos, resumo do dia, miniaturas, ao vivo; `auth.py` = assinatura HMAC (escopo `v1\n{fonte}\n{dia}\n{expira}`) |
 | `resolve/*` | Como obter o link: `static`, `ytdlp`, `http_refresh` |

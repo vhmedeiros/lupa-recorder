@@ -405,3 +405,63 @@ def test_eventos_com_mais_de_30_dias_saem(tmp_path):
     from datetime import UTC
     assert apagar_eventos_antigos(conn, datetime(2026, 8, 28, 12, tzinfo=UTC)) == 1
     assert [e.message for e in listar_eventos(conn)] == ["novo"]
+
+
+class TestDiscoDoSistema:
+    """0.3.13: antes, `watermark_*_system` não tinha efeito nenhum."""
+
+    def _miniaturas(self, raiz, dias):
+        for canal, dia in dias:
+            pasta = raiz / "thumbs" / canal / dia
+            pasta.mkdir(parents=True)
+            (pasta / "a.jpg").write_bytes(b"x")
+
+    def test_apaga_o_dia_mais_antigo_ate_o_limite_baixo(self, tmp_path):
+        from lupa_recorder.retention.gc import aliviar_disco_do_sistema
+
+        self._miniaturas(tmp_path, [("tv-a", "2026-12-01"), ("tv-b", "2026-11-30"), ("tv-a", "2026-12-02"),
+                                    ("tv-a", "2026-12-04")])
+        usos = iter([0.90, 0.80, 0.65])  # cada dia apagado libera espaço
+
+        r = aliviar_disco_do_sistema(tmp_path, 0.85, 0.70, agora=datetime(2026, 12, 4, 10),
+                                     medir_uso_pct=lambda p: next(usos))
+
+        assert (r.uso_antes, r.uso_depois, r.dias_de_miniaturas, r.ainda_cheio) == (0.90, 0.65, 2, False)
+        restantes = sorted(p.parent.name + "/" + p.name for p in (tmp_path / "thumbs").glob("*/*"))
+        assert restantes == ["tv-a/2026-12-02", "tv-a/2026-12-04"]  # os 2 mais antigos saíram
+
+    def test_abaixo_do_limite_nao_faz_nada(self, tmp_path):
+        from lupa_recorder.retention.gc import aliviar_disco_do_sistema
+
+        self._miniaturas(tmp_path, [("tv-a", "2026-12-01")])
+        assert aliviar_disco_do_sistema(tmp_path, 0.85, 0.70, medir_uso_pct=lambda p: 0.85) is None
+        assert (tmp_path / "thumbs/tv-a/2026-12-01").exists()
+
+    def test_nunca_apaga_as_de_hoje_e_avisa_que_continua_cheio(self, tmp_path):
+        from lupa_recorder.retention.gc import aliviar_disco_do_sistema
+
+        self._miniaturas(tmp_path, [("tv-a", "2026-12-04")])
+        r = aliviar_disco_do_sistema(tmp_path, 0.85, 0.70, agora=datetime(2026, 12, 4, 10),
+                                     medir_uso_pct=lambda p: 0.95)
+        assert r.dias_de_miniaturas == 0 and r.ainda_cheio
+        assert (tmp_path / "thumbs/tv-a/2026-12-04").exists()
+
+    async def test_o_laco_usa_os_limites_e_registra_o_evento(self, tmp_path):
+        import asyncio
+
+        from lupa_recorder.retention.gc import executar_loop
+
+        conn = _conn(tmp_path)
+        self._miniaturas(tmp_path / "sis", [("tv-a", "2020-01-01")])
+        stop = asyncio.Event()
+
+        async def dorme_e_para(segundos):
+            stop.set()
+
+        await executar_loop(conn, tmp_path / "data", {}, stop, sleep=dorme_e_para, system_root=tmp_path / "sis",
+                            watermark_high_system=0.5, watermark_low_system=0.4,
+                            medir_uso_sistema=lambda p: 0.6, medir_uso_pct=lambda p: 0.1)
+
+        mensagens = [m for (m,) in conn.execute("SELECT message FROM event WHERE kind = 'disk_pressure_system'")]
+        assert len(mensagens) == 1 and "1 dia(s) de miniaturas apagado(s)" in mensagens[0]
+        assert "Continua cheio" in mensagens[0]  # o uso medido não caiu

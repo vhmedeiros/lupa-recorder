@@ -13,6 +13,10 @@ prontos; canal que saiu da configuração usa o maior prazo (7 dias — nunca ap
 de canal nenhum, nem no boot, antes de o gerente preencher `tier_por_fonte`); miniaturas vão
 embora com o dia; quarentena vazia some na hora e a cheia, com 7 dias; eventos, com 30 dias.
 
+**Disco do sistema (0.3.13):** acima de `watermark_high_system`, apaga as miniaturas mais antigas,
+um dia por vez, até ficar abaixo de `watermark_low_system`. Nunca as de hoje, nunca o catálogo. Roda
+antes da limpeza das gravações: no mesmo disco, saem primeiro as miniaturas velhas.
+
 **Nunca toca em segmento com `hold_until` no futuro** — nem idade, nem pressão. É o gancho
 local pro "sob relato de falha do operador" (plano §6.4); "clipado"/"com menção" são conceito
 de Fase 2/3 (servidor), não existem ainda localmente.
@@ -256,10 +260,54 @@ def limpar_arquivos(
     return resultado
 
 
+@dataclass
+class ResultadoSistema:
+    uso_antes: float = 0.0
+    uso_depois: float = 0.0
+    dias_de_miniaturas: int = 0
+    ainda_cheio: bool = False
+
+
+def aliviar_disco_do_sistema(
+    system_root: Path,
+    watermark_high: float,
+    watermark_low: float,
+    agora: datetime | None = None,
+    medir_uso_pct=uso_do_disco_pct,
+) -> ResultadoSistema | None:
+    """Só arquivos (roda numa thread). `None` quando o disco está abaixo do limite alto."""
+    uso = medir_uso_pct(system_root)
+    if uso <= watermark_high:
+        return None
+    hoje = (agora or datetime.now()).date()
+    resultado = ResultadoSistema(uso_antes=uso, uso_depois=uso)
+    # o dia mais antigo primeiro, de todos os canais juntos
+    dias = sorted((dia, pasta) for _, dia, pasta in _pastas_de_dia(system_root / "thumbs") if dia < hoje)
+    for _, pasta in dias:
+        if resultado.uso_depois < watermark_low:
+            break
+        shutil.rmtree(pasta, ignore_errors=True)
+        resultado.dias_de_miniaturas += 1
+        resultado.uso_depois = medir_uso_pct(system_root)
+    resultado.ainda_cheio = resultado.uso_depois > watermark_high
+    return resultado
+
+
 def apagar_eventos_antigos(conn: Connection, agora_utc: datetime | None = None) -> int:
     agora_utc = agora_utc or datetime.now(UTC)
     limite = (agora_utc - timedelta(days=EVENTOS_DIAS)).strftime("%Y-%m-%dT%H:%M:%S")
     return conn.execute("DELETE FROM event WHERE created_at < ?", (limite,)).rowcount
+
+
+def _registrar_sistema(conn: Connection, r: ResultadoSistema, watermark_high: float) -> None:
+    texto = (
+        f"disco do sistema em {r.uso_antes:.0%} (> {watermark_high:.0%}): "
+        f"{r.dias_de_miniaturas} dia(s) de miniaturas apagado(s), agora em {r.uso_depois:.0%}"
+    )
+    if r.ainda_cheio:
+        texto += ". Continua cheio: não há mais o que apagar (o catálogo nunca é apagado)"
+    logger.warning("gc: %s", texto)
+    registrar_evento(conn, Event(kind="disk_pressure_system", message=texto))
 
 
 POLL_INTERVAL_S = 300.0  # "a cada 5 min" — plano §6.4
@@ -274,6 +322,9 @@ async def executar_loop(
     poll_interval_s: float = POLL_INTERVAL_S,
     sleep=None,
     system_root: Path | None = None,
+    watermark_high_system: float = 0.85,
+    watermark_low_system: float = 0.70,
+    medir_uso_sistema=uso_do_disco_pct,
     **kwargs_executar_ciclo,
 ) -> None:
     """Roda `executar_ciclo` a cada `poll_interval_s`, até `stop_event` disparar.
@@ -286,6 +337,16 @@ async def executar_loop(
     """
     sleep = sleep or asyncio.sleep
     while not stop_event.is_set():
+        if system_root is not None:
+            try:
+                sistema = await asyncio.to_thread(
+                    aliviar_disco_do_sistema, system_root, watermark_high_system, watermark_low_system,
+                    medir_uso_pct=medir_uso_sistema,
+                )
+                if sistema is not None:
+                    _registrar_sistema(conn, sistema, watermark_high_system)
+            except Exception:
+                logging.getLogger(__name__).exception("gc: erro inesperado no disco do sistema")
         try:
             executar_ciclo(conn, data_root, tier_por_fonte, **kwargs_executar_ciclo)
         except Exception:

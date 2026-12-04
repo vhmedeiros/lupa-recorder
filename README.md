@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.12**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.13**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.12 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.13 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.4 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -213,7 +213,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.12 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.13 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -283,7 +283,8 @@ Depois de mudar: `sudo systemctl restart lupa-recorder`.
 | `[paths]` | `data_root` | obrigatório | gravações (HD) |
 | `[paths]` | `system_root` | obrigatório | catálogo e miniaturas (SSD) |
 | `[paths]` | `live_root` | `/run/lupa-recorder/live` | ao vivo |
-| `[retention]` | `watermark_high_data` / `watermark_low_data` | `0.85` / `0.70` | começa a apagar em 85% e para em 70% |
+| `[retention]` | `watermark_high_data` / `watermark_low_data` | `0.85` / `0.70` | disco da gravação: começa a apagar em 85% e para em 70% |
+| `[retention]` | `watermark_high_system` / `watermark_low_system` | `0.85` / `0.70` | disco do sistema: apaga as miniaturas mais antigas (nunca as de hoje, nunca o catálogo) |
 | `[security]` | `hmac_secret` | obrigatório | segredo do vídeo, o mesmo da Lupa |
 | `[http]` | `port` | `8383` | porta do vídeo |
 | `[http]` | `bind_tailnet` / `tailnet_ip` | `true` / automático | escutar na Tailscale |
@@ -547,8 +548,6 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 ## 18. Limites conhecidos
 
-- **`watermark_high_system` e `watermark_low_system` não têm efeito.** Só o disco da gravação é vigiado.
-- **Precisa de um canal para ligar**, mesmo que a Lupa vá gerenciar.
 - `POST /v1/clip`, `POST /v1/scan` e os comandos de DVB existem, mas não funcionam. O corte usado é o
   da seção 11.
 
@@ -556,6 +555,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.13 | Limite do disco do sistema passa a valer: apaga as miniaturas mais antigas | #28 |
 | 0.3.12 | Configuração nunca trava o gravador: liga sem canais, canal errado não derruba os outros, `channels.yaml` sempre presente | #27 |
 | 0.3.11 | Canal de HLS não é mais forçado a parar: um 2º pedido de parada antes de forçar | #26 |
 | 0.3.10 | O gravador para em ~2 s (levava de 11 a 40 s; o serviço só espera 30 s) | #25 |
