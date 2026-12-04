@@ -1,5 +1,8 @@
+import os
 import time
 from datetime import datetime, timedelta
+
+import pytest
 
 from lupa_recorder.capture.segments import (
     garantir_pastas_do_dia,
@@ -107,13 +110,26 @@ class TestUltimoProgressoEm:
         assert ultimo_progresso_em(tmp_path, "radio-x", HOJE) == part.stat().st_mtime
 
 
-def test_listar_parciais_ordenado_por_mtime(tmp_path):
+def test_listar_parciais_ordenado_pelo_horario_do_nome(tmp_path):
     pasta = pasta_do_dia(tmp_path, "radio-x", HOJE)
-    b = _criar_parcial(pasta, "b.ts.part")
-    time.sleep(0.01)
-    a = _criar_parcial(pasta, "a.ts.part")  # nome não importa, mtime que ordena
+    novo = _criar_parcial(pasta, "150400.ts.part")
+    antigo = _criar_parcial(pasta, "150000.ts.part")
 
-    assert listar_parciais(tmp_path, "radio-x", HOJE) == [b, a]
+    assert listar_parciais(tmp_path, "radio-x", HOJE) == [antigo, novo]
+
+
+@pytest.mark.parametrize("atraso_do_antigo_ns", [0, 4_000_000])  # empate / antigo gravado depois
+def test_virada_nunca_promove_o_bloco_aberto(tmp_path, atraso_do_antigo_ns):
+    """Achado de campo 04/12/2026: 23% dos blocos entravam no catálogo vazios."""
+    pasta = pasta_do_dia(tmp_path, "radio-x", HOJE)
+    antigo = _criar_parcial(pasta, "150000.ts.part")
+    aberto = _criar_parcial(pasta, "150400.ts.part", b"")
+    base = 1_796_000_000_000_000_000
+    os.utime(aberto, ns=(base, base))
+    os.utime(antigo, ns=(base + atraso_do_antigo_ns,) * 2)
+
+    assert promover_segmentos_prontos(tmp_path, "radio-x", HOJE) == [pasta / "150000.ts"]
+    assert aberto.exists()
 
 
 class TestStartedAtDoArquivo:
