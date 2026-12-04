@@ -402,3 +402,10 @@ async def test_lupa_fora_do_ar_no_aviso_nao_quebra(ambiente):
     job = {"id": 8, "fonte": "nao-existe", "inicio": _t("14:01:00").isoformat(), "fim": _t("14:02:00").isoformat()}
     await clipes.processar_job(cfg, conn, job, http=http)  # a falha também não estoura
     conn.close()
+
+
+def test_lista_do_corte_com_apostrofo_e_acento(tmp_path):
+    """0.3.17: `D'Ávila` fechava as aspas no meio do caminho; no Windows, a lista saía em cp1252."""
+    arquivos = [Path("/acervo/Rádio D'Ávila/a.ts"), Path(r"D:\Sistema\ftp\b.mp3")]
+    texto = clipes.conteudo_lista(clipes.Trecho(arquivos, 0.0, 60.0, []))
+    assert texto == "file '/acervo/Rádio D'\\''Ávila/a.ts'\nfile 'D:\\Sistema\\ftp\\b.mp3'\n"

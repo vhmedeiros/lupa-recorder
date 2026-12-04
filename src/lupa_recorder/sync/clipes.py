@@ -237,6 +237,13 @@ def comando_corte(
     return [*cmd, str(saida)]
 
 
+def _entre_aspas(arquivo: Path) -> str:
+    """Caminho para a lista do concat (0.3.17). Entre aspas simples, tudo vale como escrito,
+    inclusive a `\\` do Windows. Só o próprio `'` precisa de cuidado: fecha as aspas, entra
+    escapado e abre de novo. Sem isso, `D'Ávila` cortava o caminho no meio."""
+    return "'" + str(arquivo).replace("'", "'\\''") + "'"
+
+
 def conteudo_lista(
     trecho: Trecho, inicio_relogio_s: float = 0.0, inicio: InicioNoQuadroChave | None = None
 ) -> str:
@@ -246,7 +253,7 @@ def conteudo_lista(
     quadro-chave escolhido; sem ele, a imagem começa no 1º quadro-chave a partir do ponto."""
     linhas = []
     for i, arquivo in enumerate(trecho.arquivos):
-        linhas.append(f"file '{arquivo}'\n")
+        linhas.append(f"file {_entre_aspas(arquivo)}\n")
         if i == 0 and inicio:
             linhas.append(f"inpoint {inicio.dts:.6f}\n")
         elif i == 0 and trecho.deslocamento_s > 0:
@@ -361,7 +368,8 @@ def cortar_e_enviar(job: dict, fonte: SourceConfig, trecho: Trecho, pasta: Path,
     inicio = None
     if fonte.kind == "tv":
         inicio = achar_quadro_chave(ffprobe, trecho.arquivos[0], trecho.deslocamento_s + relogio)
-    lista.write_text(conteudo_lista(trecho, relogio, inicio))
+    # sempre UTF-8 (0.3.17): no Windows o padrão é cp1252, e o ffmpeg lê a lista como UTF-8
+    lista.write_text(conteudo_lista(trecho, relogio, inicio), encoding="utf-8")
     saida = pasta / f"clipe.{ext}"
     rodar(comando_corte(ffmpeg, lista, saida, trecho, kind=str(fonte.kind), formato_audio=formato_audio,
                         inicio=inicio),
