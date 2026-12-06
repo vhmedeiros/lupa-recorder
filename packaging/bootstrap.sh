@@ -116,6 +116,9 @@ echo "== Unidades systemd =="
 for unit in lupa-recorder.service lupa-recorder-doctor.service lupa-recorder-doctor.timer; do
   install -m 0644 "$SCRIPT_DIR/$unit" "/etc/systemd/system/$unit"
 done
+# travas do serviço (06/12/2026): arquivo à parte, para poder desligar sem mexer no serviço
+install -d /etc/systemd/system/lupa-recorder.service.d
+install -m 0644 "$SCRIPT_DIR/lupa-recorder-travas.conf" /etc/systemd/system/lupa-recorder.service.d/travas.conf
 install -m 0755 "$SCRIPT_DIR/install-release.sh" /usr/local/sbin/lupa-recorder-install-release
 systemctl daemon-reload
 systemctl enable --now lupa-recorder-doctor.timer

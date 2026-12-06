@@ -263,6 +263,12 @@ Se a release mudou o `packaging/` (serviços do systemd), rode antes `sudo ./pac
 Se mudou só o arquivo do serviço (como na 0.3.6), basta copiá-lo antes de reiniciar:
 `sudo install -m 0644 packaging/lupa-recorder.service /etc/systemd/system/ && sudo systemctl daemon-reload`.
 
+**Travas do serviço** (06/12/2026): `packaging/lupa-recorder-travas.conf` vai para
+`/etc/systemd/system/lupa-recorder.service.d/travas.conf` (o `bootstrap.sh` instala). Limitam o que
+o gravador pode fazer na máquina: sem virar root, `/usr` e `/etc` só leitura, `/home` invisível,
+só a placa de captura e o som em `/dev`. A nota do `systemd-analyze security` cai de 9,2 para ~1,8.
+Se algo parar de funcionar, desligue apagando esse arquivo, `daemon-reload` e `restart`.
+
 **Voltar** para uma versão que ainda está na máquina:
 
 ```bash
