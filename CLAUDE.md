@@ -71,6 +71,9 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
 - Link assinado **nunca** vai para log nem para saída que se cola (0.3.20): o `run` imprimia um por
   canal (24 h) e a instalação mostrava o `systemctl status`, com o link de cada canal na linha de
   comando do ffmpeg. Link de teste, só na hora: `packaging/sign-url.py`.
+- Travas do serviço (`packaging/lupa-recorder-travas.conf`, drop-in): o gravador **não** escreve
+  em `/home` (cache do yt-dlp/deno vai para `/var/lib/lupa-recorder/cache`), não vê outros `/dev`
+  além de placa e ALSA, e não pode gerar root. Precisa escrever em outro lugar? Ajuste lá.
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - Listas compartilhadas com o GC/miniaturas são mutadas **no lugar** pelo gerente (os laços
   releem a cada ciclo) — não troque por cópias.
