@@ -407,6 +407,21 @@ def test_eventos_com_mais_de_30_dias_saem(tmp_path):
     assert [e.message for e in listar_eventos(conn)] == ["novo"]
 
 
+def test_registro_de_bloco_apagado_sai_depois_de_30_dias(tmp_path):
+    """06/12/2026: as linhas `purged` ficavam para sempre no catálogo."""
+    from lupa_recorder.retention.gc import apagar_registros_de_blocos_apagados
+
+    conn = _conn(tmp_path)
+    for dias, estado in ((40, SegmentState.purged), (40, SegmentState.ready), (10, SegmentState.purged)):
+        seg = _seg(tmp_path, f"tv-{dias}-{estado.value}", dias)
+        seg.started_at = (AGORA - timedelta(days=dias)).astimezone().isoformat()  # com fuso, como na máquina
+        seg.state = estado
+        inserir_segmento(conn, seg)
+    assert apagar_registros_de_blocos_apagados(conn, AGORA) == 1
+    restantes = sorted(s.source_slug for s in listar_segmentos(conn))
+    assert restantes == ["tv-10-purged", "tv-40-ready"]  # bloco que existe nunca sai daqui
+
+
 class TestDiscoDoSistema:
     """0.3.13: antes, `watermark_*_system` não tinha efeito nenhum."""
 
