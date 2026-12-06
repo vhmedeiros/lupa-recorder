@@ -212,9 +212,20 @@ def comando_alinhar(ffmpeg: str, bruto: Path, saida: Path, inicio_video_s: float
     ]
 
 
+# Quadro de som estragado vindo da emissora (achado 06/12/2026, TV Globo DF): com `-c copy`, o
+# filtro que passa o AAC do MPEG-TS para o MP4 (`aac_adtstoasc`) não aceita o quadro, e o corte
+# inteiro falha. Só o clipe que pega esse quadro falha; por isso parecia aleatório.
+_SOM_ESTRAGADO = ("ADTS", "aac_adtstoasc", "bitstream filters")
+SOM_RECODIFICADO = ["-c:a", "aac", "-b:a", "128k"]
+
+
+def som_estragado(erro: str) -> bool:
+    return any(marca in erro for marca in _SOM_ESTRAGADO)
+
+
 def comando_corte(
     ffmpeg: str, lista: Path, saida: Path, trecho: Trecho, *, kind: str, formato_audio: str,
-    inicio: InicioNoQuadroChave | None = None,
+    inicio: InicioNoQuadroChave | None = None, recodificar_som: bool = False,
 ) -> list[str]:
     # O começo do clipe vai na LISTA (`inpoint`, ver conteudo_lista), não em `-ss`: com o
     # demuxer concat + `-c copy`, o `-ss` não descartava nada — o MP4 levava tudo desde o
@@ -229,12 +240,15 @@ def comando_corte(
         "-i", str(lista),
         "-t", f"{duracao:.3f}",
     ]
+    # recodificar_som: só o som é refeito (o decodificador pula o quadro estragado); a imagem
+    # continua copiada. Custa pouco processador, e só roda depois de a cópia falhar.
+    som = SOM_RECODIFICADO if recodificar_som else []
     if kind == "tv":
-        cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", "-f", "mp4"]
+        cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", *som, "-movflags", "+faststart", "-f", "mp4"]
     elif formato_audio == "mp3":
         cmd += ["-map", "0:a:0", "-c", "copy", "-f", "mp3"]
     else:
-        cmd += ["-map", "0:a:0", "-c", "copy", "-movflags", "+faststart", "-f", "mp4"]
+        cmd += ["-map", "0:a:0", "-c", "copy", *som, "-movflags", "+faststart", "-f", "mp4"]
     return [*cmd, str(saida)]
 
 
@@ -372,9 +386,19 @@ def cortar_e_enviar(job: dict, fonte: SourceConfig, trecho: Trecho, pasta: Path,
     # sempre UTF-8 (0.3.17): no Windows o padrão é cp1252, e o ffmpeg lê a lista como UTF-8
     lista.write_text(conteudo_lista(trecho, relogio, inicio), encoding="utf-8")
     saida = pasta / f"clipe.{ext}"
-    rodar(comando_corte(ffmpeg, lista, saida, trecho, kind=str(fonte.kind), formato_audio=formato_audio,
-                        inicio=inicio),
-          timeout=max(120, trecho.duracao_s))
+    def cortar(recodificar_som: bool) -> None:
+        rodar(comando_corte(ffmpeg, lista, saida, trecho, kind=str(fonte.kind), formato_audio=formato_audio,
+                            inicio=inicio, recodificar_som=recodificar_som),
+              timeout=max(120, trecho.duracao_s))
+
+    try:
+        cortar(False)
+    except ErroCorte as exc:
+        if formato_audio == "mp3" or not som_estragado(str(exc)):
+            raise
+        logger.warning("clipe %s: som com quadro estragado na gravação; corto de novo refazendo só o som",
+                       job.get("id"))
+        cortar(True)
     if not saida.exists() or saida.stat().st_size == 0:
         raise ErroCorte("o corte não gerou arquivo.")
     if inicio and ffprobe:

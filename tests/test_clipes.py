@@ -432,3 +432,38 @@ def test_sobra_de_corte_e_apagada_mas_pasta_de_canal_nunca(tmp_path):
     assert clipes.limpar_restos_de_corte(tmp_path) == 1
     assert not sobra.exists()
     assert canal_parecido.exists() and (canal / "140000.ts").exists() and outro_nome.exists()
+
+
+ERRO_ADTS = ("ffmpeg falhou: [aac_adtstoasc @ 0x1] Error parsing ADTS frame header! [mp4 @ 0x2] Error applying "
+             "bitstream filters to an output packet for stream #1: Invalid data found when processing input")
+
+
+@pytest.mark.parametrize(("erro", "refaz"), [(ERRO_ADTS, True), ("ffmpeg falhou: No such file or directory", False)])
+def test_som_estragado_refaz_o_corte_recodificando_so_o_som(tmp_path, monkeypatch, erro, refaz):
+    """06/12/2026, TV Globo DF: um quadro de som estragado na gravação derrubava o corte inteiro."""
+    monkeypatch.setattr(clipes, "localizar", lambda nome: f"/usr/bin/{nome}")
+    monkeypatch.setattr(clipes, "inicio_do_relogio", lambda _f, _a: 1.4)
+    monkeypatch.setattr(clipes, "achar_quadro_chave", lambda *_: None)
+    monkeypatch.setattr(clipes, "obter_duracao_ms_via_ffprobe", lambda _p: 60_000)
+    fonte = SourceConfig(id=1, slug="tv-band", kind="tv", protocol="hls", url="http://x")
+    t = escolher_trecho(SEGS, _t("14:01:00"), _t("14:02:00"), nominal_s=240)
+    cortes = []
+
+    def rodar(cmd, timeout):
+        if "concat" in cmd:
+            cortes.append(cmd)
+            if len(cortes) == 1:
+                raise ErroCorte(erro)
+        Path(cmd[-1]).write_bytes(b"x" * 10)
+
+    presign = lambda ext, capa: {"video": {"url": "u", "key": "k", "content_type": "video/mp4"}}  # noqa: E731
+    if not refaz:
+        with pytest.raises(ErroCorte):
+            clipes.cortar_e_enviar({"id": 7}, fonte, t, tmp_path, presign, rodar=rodar, enviar=lambda *_: None)
+        assert len(cortes) == 1
+        return
+    clipes.cortar_e_enviar({"id": 7}, fonte, t, tmp_path, presign, rodar=rodar, enviar=lambda *_: None)
+    assert len(cortes) == 2
+    assert "-c:a" not in cortes[0]
+    assert cortes[1][cortes[1].index("-c:a"):][:4] == ["-c:a", "aac", "-b:a", "128k"]
+    assert cortes[1][cortes[1].index("-c") + 1] == "copy"  # a imagem continua copiada
