@@ -77,6 +77,9 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
 - Erro de clipe (0.3.21): o operador lê `str(ErroCorte)` no Estúdio — sempre uma das frases
   `MSG_*` de `sync/clipes.py`, em português, dizendo o que fazer. Saída do ffmpeg, código HTTP e
   afins vão em `ErroCorte.detalhe`, que só aparece no log (`clipe #N falhou: frase — detalhe`).
+- Travas do serviço (`packaging/lupa-recorder-travas.conf`, drop-in): o gravador **não** escreve
+  em `/home` (cache do yt-dlp/deno vai para `/var/lib/lupa-recorder/cache`), não vê outros `/dev`
+  além de placa e ALSA, e não pode gerar root. Precisa escrever em outro lugar? Ajuste lá.
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - Listas compartilhadas com o GC/miniaturas são mutadas **no lugar** pelo gerente (os laços
   releem a cada ciclo) — não troque por cópias.
