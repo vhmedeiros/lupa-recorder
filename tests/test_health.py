@@ -282,3 +282,14 @@ def test_doctor_avisa_sobras_antigas_sem_apagar(tmp_path):
     assert velho.exists()  # só avisa
     velho.unlink()
     assert checks.checar_sobras(cfg)[0].status == Status.ok
+
+
+def test_ffmpeg_fora_da_linha_5_1_vira_aviso():
+    """06/12/2026: o ffmpeg do apt não é travado; o doctor avisa se a linha mudar."""
+    from lupa_recorder.health.checks import checar_ferramentas
+
+    versoes = {**_VERSOES, "ffmpeg": "ffmpeg version 7.1.1 Copyright (c) 2000-2025"}
+    cs = checar_ferramentas(which=lambda n: f"/usr/bin/{n}", rodar=lambda cmd: _cp(0, versoes[Path(cmd[0]).name]),
+                            hoje=date(2026, 12, 1))
+    ffmpeg = next(c for c in cs if c.nome == "ffmpeg")
+    assert ffmpeg.status == Status.aviso and "esperado 5.1.x" in ffmpeg.detalhe

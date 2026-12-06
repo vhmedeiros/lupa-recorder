@@ -24,6 +24,9 @@ OPT="/opt/lupa-recorder"
 LUPA_USER="${LUPA_USER:-lupa}"
 # Versão exata do uv (regra do projeto, 01/12/2026). Trocar = bump aqui + testar numa máquina.
 UV_VERSION="0.13.10"
+# Versão exata do Tailscale nas máquinas novas (06/12/2026; a do casa-01). O pacote NÃO é travado
+# (apt-mark hold): as máquinas instaladas continuam recebendo correções de segurança com o apt.
+TAILSCALE_VERSION="1.104.7"
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Precisa rodar como root (sudo)." >&2
@@ -60,7 +63,14 @@ chronyc tracking || true
 
 echo "== Tailscale =="
 if ! command -v tailscale >/dev/null 2>&1; then
-  curl -fsSL https://tailscale.com/install.sh | sh
+  # repositório oficial do Tailscale para o Debian 12 (bookworm), versão fixa. Antes era o
+  # install.sh, que instala sempre a mais nova: cada máquina saía com uma versão.
+  curl -fsSL https://pkgs.tailscale.com/stable/debian/bookworm.noarmor.gpg \
+    -o /usr/share/keyrings/tailscale-archive-keyring.gpg
+  curl -fsSL https://pkgs.tailscale.com/stable/debian/bookworm.tailscale-keyring.list \
+    -o /etc/apt/sources.list.d/tailscale.list
+  apt-get update -qq
+  apt-get install -y "tailscale=$TAILSCALE_VERSION"
 else
   echo "tailscale já instalado, pulando."
 fi
