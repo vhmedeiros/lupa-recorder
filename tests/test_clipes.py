@@ -327,7 +327,7 @@ async def test_pedido_esperando_nao_segura_a_fila(ambiente):
     conn.close()
 
 
-async def test_no_maximo_tres_pedidos_ao_mesmo_tempo(ambiente):
+async def test_no_maximo_seis_pedidos_ao_mesmo_tempo(ambiente):
     cfg, conn = _cfg(ambiente)
     for seg in SEGS:
         inserir_segmento(conn, seg)
@@ -343,10 +343,13 @@ async def test_no_maximo_tres_pedidos_ao_mesmo_tempo(ambiente):
     voltas = 0
 
     async def sleep_conta(_s):
+        # só conta depois de chegar ao limite: os pedidos que esperam também chamam esta função,
+        # e contar desde o começo às vezes parava o teste antes do 6º pedido (falhava 1 em ~10)
         nonlocal voltas
-        voltas += 1
-        if voltas > 20:
-            parar.set()
+        if len(entregues) >= clipes.PEDIDOS_JUNTOS:
+            voltas += 1
+            if voltas > 50:
+                parar.set()
         await asyncio.sleep(0)
 
     await asyncio.wait_for(clipes.executar_loop(cfg, conn, parar, http=http, sleep=sleep_conta), timeout=3)

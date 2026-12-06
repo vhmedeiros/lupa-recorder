@@ -14,7 +14,7 @@ import os
 import signal
 import sys
 import tempfile
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 from lupa_recorder import __version__
@@ -44,9 +44,6 @@ from lupa_recorder.http.app import (
     ContextoServidor,
     encerrar_servidores,
     iniciar_servidores,
-    url_ao_vivo_assinada,
-    url_player_assinada,
-    url_playlist_assinada,
 )
 from lupa_recorder.probe import ProbeError, ResultadoProbe, probe, resultado_para_json
 from lupa_recorder.retention.gc import executar_loop as executar_loop_gc
@@ -421,20 +418,11 @@ async def _supervisionar_todas_as_fontes(cfg: Config, caminho_channels: Path) ->
     servidores: list = []
     try:
         servidores = iniciar_servidores(ctx)
-        hoje = date.today().isoformat()
-        enderecos = [s.server_address for s in servidores]
-        # prefere o IP da tailnet (o que dá pra abrir de outra máquina) pra logar as URLs
-        publico = next((a for a in enderecos if not a[0].startswith("127.")), enderecos[0])
-        base = f"http://{publico[0]}:{publico[1]}"
         for srv in servidores:
             print(f"HTTP local escutando em http://{srv.server_address[0]}:{srv.server_address[1]}/v1/")
-        for fonte in cfg.channels.sources:
-            url = url_playlist_assinada(ctx, fonte.slug, hoje, ttl_s=24 * 3600)
-            player = url_player_assinada(ctx, fonte.slug, hoje, ttl_s=24 * 3600)
-            print(f"  playlist ({fonte.slug}): {base}{url}")
-            print(f"  player   ({fonte.slug}): {base}{player}", flush=True)
-            if fonte.live and cfg.agent.paths.live_root is not None:
-                print(f"  ao vivo  ({fonte.slug}): {base}{url_ao_vivo_assinada(ctx, fonte.slug, ttl_s=24 * 3600)}", flush=True)
+        # 0.3.20: não imprime mais um link assinado (24 h) por canal: ficava guardado no journal,
+        # e quem lia o log abria o vídeo. Link de teste, só quando preciso:
+        print("  link de teste de um canal: sudo python3 packaging/sign-url.py scope <canal> <AAAA-MM-DD>", flush=True)
 
         await asyncio.gather(*tarefas)
     finally:

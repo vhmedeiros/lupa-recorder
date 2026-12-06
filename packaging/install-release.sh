@@ -83,7 +83,9 @@ if [ "$RESTART" = "--restart" ]; then
     echo "== Reiniciando o serviço =="
     systemctl restart lupa-recorder
     sleep 2
-    systemctl --no-pager --lines=0 status lupa-recorder || true
+    # 0.3.20: só o estado. O `systemctl status` listava a linha de comando de cada ffmpeg, com o
+    # link do canal (inclusive links assinados), e essa saída costuma ser copiada e colada.
+    echo "  serviço: $(systemctl is-active lupa-recorder) desde $(systemctl show -p ActiveEnterTimestamp --value lupa-recorder)"
   else
     echo "  serviço não está ativo — nada a reiniciar (use: systemctl enable --now lupa-recorder)."
   fi
