@@ -259,6 +259,10 @@ sudo journalctl -u lupa-recorder -n 40 --no-pager
 ```
 
 `<versão>` é o número no `pyproject.toml`. Se não bater, o instalador não troca a versão em uso.
+Reinstalar o número que está em uso (06/12/2026) não apaga a pasta dele: a nova vai para
+`releases/<versão>-<data>`, e o `current` só troca quando ela está pronta. Isso vale também para a
+pasta em que o serviço ainda roda, se a instalação anterior foi sem `--restart`. As pastas antigas
+ficam em `/opt/lupa-recorder/releases/`; dá para apagar à mão as que não estão em uso.
 Se a release mudou o `packaging/` (serviços do systemd), rode antes `sudo ./packaging/bootstrap.sh`.
 Se mudou só o arquivo do serviço (como na 0.3.6), basta copiá-lo antes de reiniciar:
 `sudo install -m 0644 packaging/lupa-recorder.service /etc/systemd/system/ && sudo systemctl daemon-reload`.
