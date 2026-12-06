@@ -3,23 +3,27 @@
 A cada 5 s o gravador pergunta à Lupa (`GET /api/recorders/me/clip-jobs/next`) se há corte para
 fazer nas suas fontes. Para cada pedido:
 
-1. acha os segmentos de 4 min que cobrem `[início, fim]` no catálogo (recusa se o trecho tem
-   buraco; se o fim ainda está sendo gravado, espera até ~6 min);
+1. acha os segmentos que cobrem `[início, fim]` no catálogo (recusa se o trecho tem buraco; se o
+   fim ainda está sendo gravado, espera o bloco fechar: até 6 min, ou 24 min no bloco de 10 min
+   da rádio do Leitor — `espera_maxima_s`);
 2. protege esses segmentos do GC durante o corte (`hold_until`);
-3. corta com `ffmpeg -f concat ... -c copy` — sem recodificar (o acervo é o bit original);
-   TV → MP4, rádio → M4A (AAC) ou MP3, conforme o codec gravado;
+3. corta com `ffmpeg -f concat ... -c copy` — sem recodificar (o acervo é o bit original); o começo
+   vai no `inpoint` da lista, nunca em `-ss`. TV → MP4, rádio → M4A (AAC) ou MP3, conforme o
+   codec gravado. Se a gravação tem um quadro de som estragado, refaz recodificando só o som
+   (0.3.21);
 4. TV: tira a capa no meio do clipe;
 5. pede as URLs de envio e sobe o clipe e a capa — **direto no R2** (URL pré-assinada, nada passa
    pela Lupa) ou, se a Lupa estiver com `CLIPES_DESTINO=vm1`, para a própria Lupa (URL relativa,
    completada com `[lupa].url`), que grava no disco da VM1;
 6. avisa a Lupa (`result`), que cria o Recording e um Clipping por cliente — ou `fail` com o
-   motivo, que aparece no Estúdio.
+   motivo, que aparece no Estúdio: sempre uma das frases `MSG_*`, em português; o detalhe técnico
+   (saída do ffmpeg, código HTTP) fica só no log, com o número do clipe (0.3.21).
 
 Enquanto faz tudo isso, a cada minuto o gravador avisa a Lupa que ainda está no corte (`renovar`,
 0.3.14). Sem o aviso, a Lupa devolve o pedido à fila depois de 15 min.
 
 Até 6 pedidos são tratados juntos (0.3.15): um que espera o bloco fechar não segura os outros. O
-corte em si é um por vez.
+corte em si é um por vez. Toda chamada à Lupa roda numa thread, fora do laço (0.3.16).
 
 A precisão do corte é de quadro-chave: na TV do gravador (`.ts`), som e imagem começam **juntos**
 no quadro-chave anterior ao início marcado (≤ 2 s na placa HDMI; o GOP da fonte nas de rede) — o
