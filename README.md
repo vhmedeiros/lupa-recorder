@@ -4,14 +4,14 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.20**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.21**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.20 | este README |
-| **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.13 | [`docs/leitor.md`](docs/leitor.md) |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.21 | este README |
+| **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.14 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
 > [`sistema-hoje.md`](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/sistema-hoje.md),
@@ -213,7 +213,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.20 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.21 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -562,6 +562,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.21 | Clipe com quadro de som estragado na gravação não falha mais: o corte é refeito recodificando só o som. Erro de clipe no Estúdio em frase simples (o que houve e o que fazer); a saída do ffmpeg fica só no log | #40 |
 | 0.3.20 | Links fora do log: o `run` não imprime mais link assinado por canal (use `packaging/sign-url.py`), e a instalação mostra só o estado do serviço; servidor local fecha conexão parada há 60 s | #38 |
 | 0.3.19 | Página de teste do player: `hls.js` em versão exata com conferência do arquivo; só toca a playlist da própria máquina | #37 |
 | 0.3.18 | Pastas de corte que sobraram de uma queda são apagadas na partida | #34 |

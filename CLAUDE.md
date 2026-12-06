@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.20)
+## Mapa do código (0.3.21)
 
 | Módulo | Papel |
 |---|---|
@@ -71,6 +71,12 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
 - Link assinado **nunca** vai para log nem para saída que se cola (0.3.20): o `run` imprimia um por
   canal (24 h) e a instalação mostrava o `systemctl status`, com o link de cada canal na linha de
   comando do ffmpeg. Link de teste, só na hora: `packaging/sign-url.py`.
+- Quadro de som estragado vindo da emissora (0.3.21): com `-c copy`, o `aac_adtstoasc` do MP4
+  recusa o quadro e o corte inteiro falha. O corte tenta copiar; se o erro for esse, refaz
+  recodificando **só o som** (`SOM_RECODIFICADO`). Não troque por recodificar sempre.
+- Erro de clipe (0.3.21): o operador lê `str(ErroCorte)` no Estúdio — sempre uma das frases
+  `MSG_*` de `sync/clipes.py`, em português, dizendo o que fazer. Saída do ffmpeg, código HTTP e
+  afins vão em `ErroCorte.detalhe`, que só aparece no log (`clipe #N falhou: frase — detalhe`).
 - Travas do serviço (`packaging/lupa-recorder-travas.conf`, drop-in): o gravador **não** escreve
   em `/home` (cache do yt-dlp/deno vai para `/var/lib/lupa-recorder/cache`), não vê outros `/dev`
   além de placa e ALSA, e não pode gerar root. Precisa escrever em outro lugar? Ajuste lá.
