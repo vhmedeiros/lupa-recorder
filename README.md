@@ -263,6 +263,10 @@ Se a release mudou o `packaging/` (serviços do systemd), rode antes `sudo ./pac
 Se mudou só o arquivo do serviço (como na 0.3.6), basta copiá-lo antes de reiniciar:
 `sudo install -m 0644 packaging/lupa-recorder.service /etc/systemd/system/ && sudo systemctl daemon-reload`.
 
+**Limite de memória** (06/12/2026): `MemoryHigh=20%` e `MemoryMax=25%` da memória da máquina
+(antes, 2G fixo). O teto vale para o gravador e todos os ffmpeg, e inclui o cache dos blocos recém-
+-gravados. Para conferir: `systemctl show lupa-recorder -p MemoryHigh -p MemoryMax`.
+
 **Travas do serviço** (06/12/2026): `packaging/lupa-recorder-travas.conf` vai para
 `/etc/systemd/system/lupa-recorder.service.d/travas.conf` (o `bootstrap.sh` instala). Limitam o que
 o gravador pode fazer na máquina: sem virar root, `/usr` e `/etc` só leitura, `/home` invisível,
