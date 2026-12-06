@@ -132,6 +132,7 @@ Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # o
 | 0.1.12 | #37 | Página de teste do player: versão exata do `hls.js`, com conferência do arquivo; só toca a playlist da própria máquina |
 | 0.1.13 | #38 | Servidor local fecha conexão parada há 60 s (antes, cada navegador que sumia prendia uma thread) |
 | 0.1.14 | #40 | Clipe com quadro de som estragado não falha mais: o corte refaz só o som. Erro de clipe em frase simples; o detalhe técnico fica no log |
+| 0.1.15 | #47 | Nome de canal só sem acento, a mesma regra do gravador |
 
 ## Validação
 

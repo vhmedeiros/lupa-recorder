@@ -21,6 +21,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from lupa_recorder.config import (
+    _SLUG_VALIDO,
     ConfigError,
     HttpConfig,
     LupaConfig,
@@ -103,8 +104,9 @@ class CanalLegado(BaseModel):
     @field_validator("slug")
     @classmethod
     def slug_valido(cls, v: str) -> str:
-        if not v.replace("-", "").isalnum() or v != v.lower():
-            raise ValueError(f"slug {v!r} inválido — só minúsculas, números e hífen")
+        # 0.1.15: a mesma regra do gravador (só ASCII; acento passava e o canal não tocava)
+        if not _SLUG_VALIDO.fullmatch(v):
+            raise ValueError(f"slug {v!r} inválido — só minúsculas sem acento, números e hífen")
         return v
 
     @field_validator("pasta")

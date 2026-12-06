@@ -9,6 +9,7 @@ filesystem real em todo teste unitário.
 
 from __future__ import annotations
 
+import re
 import shutil
 import typing
 from dataclasses import dataclass
@@ -238,6 +239,10 @@ RETENCAO_DIAS_POR_TIER = {
 }
 
 
+# A mesma regra das rotas do servidor local (http/app.py) e da tela Gravadores da Lupa.
+_SLUG_VALIDO = re.compile(r"[a-z0-9-]+")
+
+
 class SourceConfig(BaseModel):
     id: int = Field(gt=0)
     slug: str = Field(min_length=1, max_length=64)
@@ -297,7 +302,9 @@ class SourceConfig(BaseModel):
     @field_validator("slug")
     @classmethod
     def slug_valido(cls, v: str) -> str:
-        if not v.replace("-", "").isalnum() or v != v.lower():
+        # 0.3.26: só ASCII. O `isalnum()` de antes aceitava acento ("rádio-x"): o canal gravava,
+        # mas as rotas do servidor local (`[a-z0-9-]+`) recusavam, e o vídeo não tocava no Estúdio.
+        if not _SLUG_VALIDO.fullmatch(v):
             raise ValueError(
                 f"slug {v!r} inválido — só minúsculas, números e hífen "
                 "(é o que vira nome de pasta no disco: {data_root}/{slug}/...)"

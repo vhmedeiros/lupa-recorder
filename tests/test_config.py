@@ -159,6 +159,16 @@ class TestSourceConfig:
         with pytest.raises(ValidationError, match="slug"):
             SourceConfig(**{**FONTE_HTTP_VALIDA, "slug": "Rádio Teste!"})
 
+    @pytest.mark.parametrize("slug", ["rádio-x", "tv-são-paulo", "canal²", "tv_band", "tv band", "TV-band"])
+    def test_slug_so_aceita_ascii_como_as_rotas_do_servidor(self, slug):
+        """0.3.26: acento passava (`isalnum()`), e o canal gravava sem tocar no Estúdio."""
+        from lupa_recorder.http.app import ROTA_PLAY
+
+        with pytest.raises(ValidationError, match="slug"):
+            SourceConfig(**{**FONTE_HTTP_VALIDA, "slug": slug})
+        assert SourceConfig(**{**FONTE_HTTP_VALIDA, "slug": "radio-x-2"}).slug == "radio-x-2"
+        assert ROTA_PLAY.match("/v1/play/radio-x-2/2026-12-06.m3u8")
+
     def test_http_refresh_exige_url_refresh_url(self):
         with pytest.raises(ValidationError, match="url_refresh_url"):
             SourceConfig(**{**FONTE_HTTP_VALIDA, "url_resolver": "http_refresh"})
