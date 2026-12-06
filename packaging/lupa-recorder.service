@@ -26,8 +26,14 @@ Restart=always
 RestartSec=5
 # a captura -c copy é leve, mas nunca deve disputar CPU com o resto do sistema.
 Nice=5
-# teto de memória — o agente é enxuto; acima disso é vazamento, melhor reiniciar.
-MemoryMax=2G
+# Teto de memória (06/12/2026). O teto vale para o gravador E todos os ffmpeg, e o Linux conta
+# junto o cache dos blocos que acabaram de ser escritos. Medido no casa-01 (24 canais, 1 placa):
+# 840 MB de memória dos programas + 910 MB de cache; com o teto antigo de 2G, o serviço batia no
+# limite 58 mil vezes (sem nenhum processo morto, mas com a escrita esperando o Linux liberar
+# cache). Em porcentagem da memória da máquina, para servir em qualquer uma: 16 GB -> 3,2 / 4 GB.
+# MemoryHigh: acima disso o Linux só aperta o cache, sem matar nada. MemoryMax: o teto de verdade.
+MemoryHigh=20%
+MemoryMax=25%
 # o `run` trata SIGINT/SIGTERM: para os supervisores e fecha o catálogo (o último .part é tratado pelo recover).
 KillSignal=SIGTERM
 # mixed (0.3.6): o SIGTERM vai só para o `run`, que avisa cada ffmpeg UMA vez. Com o padrão
