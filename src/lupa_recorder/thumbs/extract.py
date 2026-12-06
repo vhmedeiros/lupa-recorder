@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import subprocess
 from pathlib import Path
+
+from lupa_recorder.ferramentas import localizar
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,8 @@ def maquina_sob_pressao_de_cpu(limiar_por_nucleo: float = 0.9) -> bool:
 
 
 def extrair_miniatura_sync(segmento: Path, offset_s: int, destino: Path) -> bool:
-    if not shutil.which("ffmpeg"):
+    ffmpeg = localizar("ffmpeg")  # 0.3.25: o mesmo caminho do resto do gravador
+    if not ffmpeg:
         return False
     destino.parent.mkdir(parents=True, exist_ok=True)
     resultado = subprocess.run(
@@ -55,7 +57,7 @@ def extrair_miniatura_sync(segmento: Path, offset_s: int, destino: Path) -> bool
             "nice",
             "-n",
             "19",
-            "ffmpeg",
+            ffmpeg,
             "-hide_banner",
             "-loglevel",
             "error",

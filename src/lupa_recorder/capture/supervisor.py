@@ -48,6 +48,7 @@ from lupa_recorder.catalog.models import (
 )
 from lupa_recorder.catalog.recover import obter_duracao_ms_via_ffprobe
 from lupa_recorder.config import SourceConfig, SourceKind, UrlResolver
+from lupa_recorder.ferramentas import localizar
 from lupa_recorder.resolve import criar_resolver
 from lupa_recorder.resolve.base import ResolvedInput, ResolveError, Resolver
 from lupa_recorder.sync.saude import sem_links
@@ -331,7 +332,8 @@ class SourceSupervisor:
 
     def _montar_comando(self, resolved: ResolvedInput) -> list[str]:
         entrada = (
-            ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-nostats"]
+            # 0.3.25: o mesmo ffmpeg que o corte, as miniaturas e o doctor usam
+            [localizar("ffmpeg") or "ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-nostats"]
             + self.strategy.build_input(resolved)
             + self.strategy.map_args()
             + self.strategy.codec_args()
