@@ -556,7 +556,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
-| 0.3.21 | Clipe com quadro de som estragado na gravação não falha mais: o corte é refeito recodificando só o som | #40 |
+| 0.3.21 | Clipe com quadro de som estragado na gravação não falha mais: o corte é refeito recodificando só o som. Erro de clipe no Estúdio em frase simples (o que houve e o que fazer); a saída do ffmpeg fica só no log | #40 |
 | 0.3.20 | Links fora do log: o `run` não imprime mais link assinado por canal (use `packaging/sign-url.py`), e a instalação mostra só o estado do serviço; servidor local fecha conexão parada há 60 s | #38 |
 | 0.3.19 | Página de teste do player: `hls.js` em versão exata com conferência do arquivo; só toca a playlist da própria máquina | #37 |
 | 0.3.18 | Pastas de corte que sobraram de uma queda são apagadas na partida | #34 |

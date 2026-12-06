@@ -74,6 +74,9 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
 - Quadro de som estragado vindo da emissora (0.3.21): com `-c copy`, o `aac_adtstoasc` do MP4
   recusa o quadro e o corte inteiro falha. O corte tenta copiar; se o erro for esse, refaz
   recodificando **só o som** (`SOM_RECODIFICADO`). Não troque por recodificar sempre.
+- Erro de clipe (0.3.21): o operador lê `str(ErroCorte)` no Estúdio — sempre uma das frases
+  `MSG_*` de `sync/clipes.py`, em português, dizendo o que fazer. Saída do ffmpeg, código HTTP e
+  afins vão em `ErroCorte.detalhe`, que só aparece no log (`clipe #N falhou: frase — detalhe`).
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - Listas compartilhadas com o GC/miniaturas são mutadas **no lugar** pelo gerente (os laços
   releem a cada ciclo) — não troque por cópias.

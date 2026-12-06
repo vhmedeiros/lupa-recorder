@@ -33,6 +33,7 @@ subprocesso injetáveis.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import re
@@ -73,7 +74,42 @@ RENOVAR_A_CADA_S = 60
 
 
 class ErroCorte(Exception):
-    """Motivo pronto para mostrar ao operador no Estúdio."""
+    """`str(exc)` é a frase que o operador lê no Estúdio. `detalhe` é o texto técnico (saída do
+    ffmpeg, código HTTP): vai só para o log do gravador, nunca para a tela (06/12/2026)."""
+
+    def __init__(self, mensagem: str, detalhe: str = "") -> None:
+        super().__init__(mensagem)
+        self.detalhe = detalhe
+
+
+# Frases do Estúdio (06/12/2026). Antes, o operador via a saída do ffmpeg em inglês. Cada frase
+# diz o que aconteceu e o que fazer; o detalhe técnico fica no log, com o número do clipe.
+MSG_DEFEITO_NA_GRAVACAO = ("A gravação deste trecho tem um defeito que impediu o corte. "
+                           "Tente mudar o início ou o fim em alguns segundos.")
+MSG_CORTE_FALHOU = "Não foi possível cortar este trecho. Tente de novo; se repetir, avise o suporte."
+MSG_CORTE_DEMOROU = "O corte demorou demais. Tente de novo; se repetir, divida em clipes menores."
+MSG_SEM_ARQUIVO = "Parte da gravação deste trecho não está mais no gravador."
+MSG_DISCO_CHEIO = "O disco do gravador está cheio. Avise o suporte."
+MSG_SEM_FFMPEG = "O gravador está sem o programa de corte. Avise o suporte."
+MSG_ENVIO = "O clipe foi cortado, mas não chegou à Lupa (falha de rede). Tente de novo em alguns minutos."
+MSG_LUPA_RECUSOU = "A Lupa não aceitou o envio agora. Tente de novo em alguns minutos."
+MSG_CANAL_REMOVIDO = "Este canal não está mais neste gravador."
+
+
+def explicar(exc: BaseException) -> tuple[str, str]:
+    """`(frase para o Estúdio, detalhe para o log)` de qualquer erro do corte."""
+    if isinstance(exc, ErroCorte):
+        return str(exc), exc.detalhe
+    detalhe = f"{exc.__class__.__name__}: {exc}"
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return MSG_CORTE_DEMOROU, detalhe
+    if isinstance(exc, urllib.error.URLError):
+        return MSG_ENVIO, detalhe
+    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        return MSG_DISCO_CHEIO, detalhe
+    if isinstance(exc, FileNotFoundError):
+        return MSG_SEM_ARQUIVO, detalhe
+    return MSG_CORTE_FALHOU, detalhe
 
 
 class AindaGravando(Exception):
@@ -328,7 +364,7 @@ def enviar_arquivo(url: str, caminho: Path, content_type: str) -> None:
         )
         with urllib.request.urlopen(req, timeout=max(120, tamanho // 250_000)) as resp:
             if resp.status not in (200, 201, 204):
-                raise ErroCorte(f"o R2 recusou o envio (HTTP {resp.status})")
+                raise ErroCorte(MSG_ENVIO, f"o destino recusou o envio (HTTP {resp.status})")
 
 
 # ── o corte de um job ─────────────────────────────────────────────────────────
@@ -337,7 +373,10 @@ def enviar_arquivo(url: str, caminho: Path, content_type: str) -> None:
 def _rodar(cmd: list[str], timeout: float) -> None:
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if proc.returncode != 0:
-        raise ErroCorte(f"ffmpeg falhou: {(proc.stderr or '').strip()[-300:]}")
+        detalhe = f"ffmpeg falhou: {(proc.stderr or '').strip()[-300:]}"
+        if "No such file or directory" in detalhe:
+            raise ErroCorte(MSG_SEM_ARQUIVO, detalhe)
+        raise ErroCorte(MSG_CORTE_FALHOU, detalhe)
 
 
 def _formato_audio(ffprobe: str | None, arquivo: Path) -> str:
@@ -373,7 +412,7 @@ def cortar_e_enviar(job: dict, fonte: SourceConfig, trecho: Trecho, pasta: Path,
     """Corta, tira a capa, sobe tudo e devolve o corpo do `result`. Bloqueante (rode numa thread)."""
     ffmpeg = localizar("ffmpeg")
     if not ffmpeg:
-        raise ErroCorte("ffmpeg não encontrado no gravador.")
+        raise ErroCorte(MSG_SEM_FFMPEG, "ffmpeg não encontrado")
     ffprobe = localizar("ffprobe")
     formato_audio = "aac" if fonte.kind == "tv" else _formato_audio(ffprobe, trecho.arquivos[0])
     ext = extensao(str(fonte.kind), formato_audio)
@@ -394,13 +433,16 @@ def cortar_e_enviar(job: dict, fonte: SourceConfig, trecho: Trecho, pasta: Path,
     try:
         cortar(False)
     except ErroCorte as exc:
-        if formato_audio == "mp3" or not som_estragado(str(exc)):
+        if formato_audio == "mp3" or not som_estragado(exc.detalhe):
             raise
         logger.warning("clipe %s: som com quadro estragado na gravação; corto de novo refazendo só o som",
                        job.get("id"))
-        cortar(True)
+        try:
+            cortar(True)
+        except ErroCorte as exc2:
+            raise ErroCorte(MSG_DEFEITO_NA_GRAVACAO, exc2.detalhe) from exc2
     if not saida.exists() or saida.stat().st_size == 0:
-        raise ErroCorte("o corte não gerou arquivo.")
+        raise ErroCorte(MSG_CORTE_FALHOU, "o corte não gerou arquivo")
     if inicio and ffprobe:
         _alinhar(ffmpeg, ffprobe, saida, rodar, max(120, trecho.duracao_s))
 
@@ -488,13 +530,13 @@ async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, ht
     lupa = cfg.agent.lupa
     job_id = job["id"]
 
-    async def falhar(motivo: str) -> None:
-        logger.warning("clipe #%s falhou: %s", job_id, motivo)
+    async def falhar(motivo: str, detalhe: str = "") -> None:
+        logger.warning("clipe #%s falhou: %s%s", job_id, motivo, f" — {detalhe}" if detalhe else "")
         await _avisar_lupa(http, lupa, f"/{job_id}/fail", {"erro": motivo})
 
     fonte = next((f for f in cfg.channels.sources if f.slug == job["fonte"]), None)
     if fonte is None:
-        return await falhar(f"a fonte {job['fonte']!r} não existe mais neste gravador.")
+        return await falhar(MSG_CANAL_REMOVIDO, f"fonte {job['fonte']!r}")
     inicio = datetime.fromisoformat(job["inicio"].replace("Z", "+00:00"))
     fim = datetime.fromisoformat(job["fim"].replace("Z", "+00:00"))
 
@@ -511,7 +553,7 @@ async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, ht
             await sleep(15)
             esperado += 15
         except ErroCorte as exc:
-            return await falhar(str(exc))
+            return await falhar(*explicar(exc))
 
     protegido_ate = (datetime.now() + timedelta(hours=1)).isoformat(timespec="seconds")
     for seg in trecho.segmentos:
@@ -520,7 +562,7 @@ async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, ht
     def presign(ext: str, com_capa: bool) -> dict:
         status, corpo = http(lupa.url, lupa.recorder_key, "POST", f"/{job_id}/presign", {"ext": ext, "com_capa": com_capa})
         if status != 200:
-            raise ErroCorte(f"a Lupa não liberou o envio (HTTP {status}).")
+            raise ErroCorte(MSG_LUPA_RECUSOU, f"presign HTTP {status}")
         # destino "vm1" (CLIPES_DESTINO na Lupa): a URL vem relativa — o arquivo vai para a própria
         # Lupa, que grava no disco da VM1. Destino "r2": URL absoluta pré-assinada do bucket.
         for arquivo in (corpo.get("video"), corpo.get("capa")):
@@ -533,7 +575,7 @@ async def _processar_job(cfg: Config, conn: sqlite3.Connection, job: dict, *, ht
         async with trava:  # um corte por vez na máquina
             resultado = await asyncio.to_thread(cortar, job, fonte, trecho, pasta, presign)
     except (ErroCorte, OSError, subprocess.SubprocessError, urllib.error.URLError) as exc:
-        return await falhar(str(exc) or exc.__class__.__name__)
+        return await falhar(*explicar(exc))
     finally:
         shutil.rmtree(pasta, ignore_errors=True)
     status = await _avisar_lupa(http, lupa, f"/{job_id}/result", resultado)
