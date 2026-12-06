@@ -6,5 +6,5 @@ Produto PRÓPRIO, separado do `lupa-recorder` (decisão de 01/12/2026): o gravad
 reaproveitar o núcleo já testado (catálogo, player, corte, conversa com a Lupa). Ver docs/leitor.md.
 """
 
-__version__ = "0.1.14"
+__version__ = "0.1.15"
 AGENTE = "lupa-leitor"

@@ -380,3 +380,10 @@ def test_limpeza_do_cache_pula_o_que_nao_sai_e_apaga_parcial_velho(tmp_path, mon
     http_leitor.limpar_cache(pasta, teto=250, agora_ts=agora)  # não pode estourar; o preso é pulado
     assert preso.exists() and not velho.exists() and novo.exists()
     assert not parcial_velho.exists() and parcial_novo.exists()
+
+
+@pytest.mark.parametrize("slug", ["rádio-x", "tv-são-paulo"])
+def test_nome_do_canal_com_acento_e_recusado(slug):
+    """0.1.15: a mesma regra do gravador; com acento o canal não tocava no Estúdio."""
+    with pytest.raises(ValidationError, match="slug"):
+        CanalLegado(id=1, slug=slug, kind="radio", pasta="a{data}")
