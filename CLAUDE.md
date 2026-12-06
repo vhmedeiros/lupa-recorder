@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.26)
+## Mapa do código (0.3.27)
 
 | Módulo | Papel |
 |---|---|
@@ -39,7 +39,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
 | `retention/gc.py` | Limpeza por prazo (tier) e por pressão de disco. Disco do sistema (0.3.13): apaga miniaturas, do dia mais antigo para o mais novo, nunca as de hoje nem o catálogo. Eventos e registros `purged` saem do catálogo depois de 30 dias (0.3.24) |
 | `thumbs/*` | Miniaturas (sprites + VTT) dos canais de TV. A hora vira sprite 10 min depois de acabar (`FECHAR_HORA_APOS_S`, 0.3.22); o dia de ontem é terminado até a hora 23 fechar (marca `.fechado`) |
 | `http/*` | Servidor local `:8383` (127.0.0.1 + Tailscale): playlist do dia, blocos, resumo do dia, miniaturas, ao vivo; `auth.py` = assinatura HMAC (escopo `v1\n{fonte}\n{dia}\n{expira}`) |
-| `resolve/*` | Como obter o link: `static`, `ytdlp`, `http_refresh` |
+| `resolve/*` | Como obter o link: `static`, `ytdlp`, `http_refresh`. O "a cada N" do `http_refresh` é reinício planejado no supervisor (0.3.27), como o do YouTube |
 | `sync/heartbeat.py` | `POST /api/recorders/me/heartbeat` a cada 60 s (versões, discos, relógio, estado + config de cada canal, versão de config aplicada/erro) |
 | `sync/saude.py` | Saúde no heartbeat (0.3.8): processador, memória, espaço, último `doctor` e problemas de cada canal em 24 h; 0.3.9: defeitos (90% do bloco, 3 blocos seguidos) e o último aviso do ffmpeg. **Nunca manda link**: `sem_links` deixa só esquema e servidor |
 | `sync/config_remota.py` | `GET /api/recorders/me/config?desde=` a cada 30 s → valida **canal por canal** (`config.validar_canais`, 0.3.12: o errado fica como estava ou de fora, o erro vai no heartbeat), regrava o `channels.yaml` (cópia do anterior em `.anterior`, sem instante sem arquivo), aplica a diferença |
