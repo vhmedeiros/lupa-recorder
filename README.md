@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.26**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.27**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.26 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.27 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.15 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -213,7 +213,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.26 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.27 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -570,6 +570,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.27 | Link renovável (`http_refresh`) é buscado de novo a cada `refresh_interval_seconds`, com reinício planejado como o do YouTube (antes, só quando o canal caía) | #48 |
 | 0.3.26 | Nome de canal só sem acento (a-z, 0-9, hífen), a mesma regra das rotas do servidor local e da tela Gravadores | #47 |
 | 0.3.25 | Todo ffmpeg/ffprobe é achado pelo `localizar()` (captura, miniaturas, teste de fonte, saúde), como o corte e o doctor | #46 |
 | 0.3.24 | Registros de blocos já apagados saem do catálogo depois de 30 dias (antes, ficavam para sempre) | #45 |

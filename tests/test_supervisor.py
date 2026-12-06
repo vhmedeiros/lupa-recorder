@@ -248,6 +248,26 @@ class TestReinicioPlanejadoYoutube:
 
         assert resultado.motivo == MotivoParada.reinicio_planejado
 
+    async def test_link_renovavel_reinicia_no_intervalo_configurado(self, tmp_path):
+        """0.3.27: `refresh_interval_seconds` era ignorado — o link só era buscado de novo quando
+        o canal caía."""
+        relogio = RelogioFalso()
+        sup = _supervisor(
+            source_overrides={"url_resolver": "http_refresh", "url_refresh_url": "https://api/x",
+                              "refresh_interval_seconds": 600},
+            data_root=tmp_path,
+            launcher=LauncherFalso(lambda: ProcessoFalso()),
+            agora=relogio.agora,
+            sleep=relogio.sleep,
+            resolver=ResolverFalso(urls=["http://fresco"]),
+            watchdog_timeout_s=999999,
+            poll_interval_s=60.0,
+        )
+        inicio = relogio.agora()
+        resultado = await sup._ciclo(asyncio.Event())
+        assert resultado.motivo == MotivoParada.reinicio_planejado
+        assert 600 <= relogio.agora() - inicio < 600 + 240 + 61  # intervalo + deslocamento por canal
+
     async def test_fonte_nao_youtube_nunca_tem_reinicio_planejado(self, tmp_path):
         # sem url_resolver=yt_dlp, `restart_planejado_em` nem é calculado (fica None) —
         # não importa quanto tempo (fake) passe, nunca pode virar reinicio_planejado.

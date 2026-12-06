@@ -5,7 +5,8 @@ token tem isso; sem ele, a fonte precisa ficar em `url_resolver=static` por enqu
 
 Decisão de 2026-08-28 (GRV-04 fechado): só o modo periódico existe — o refresh acontece
 a cada `refresh_interval_seconds` (default 40min), não "a cada tentativa de conexão". A
-tolerância real medida (≥3h) sobra folga enorme sobre isso.
+tolerância real medida (≥3h) sobra folga enorme sobre isso. Quem faz o "a cada" é o supervisor
+(reinício planejado, como o do YouTube, desde a 0.3.27): até lá, o intervalo era ignorado.
 """
 
 from __future__ import annotations

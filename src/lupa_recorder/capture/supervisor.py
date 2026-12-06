@@ -377,11 +377,14 @@ class SourceSupervisor:
         self, processo: ProcessoAsync, inicio: float, stop_event: asyncio.Event
     ) -> MotivoParada:
         ultimo_progresso = inicio
-        restart_planejado_em = (
-            inicio + YOUTUBE_RESTART_INTERVAL_S + self._offset_restart_planejado_s()
-            if self.source.url_resolver == UrlResolver.yt_dlp
-            else None
-        )
+        restart_planejado_em = None
+        if self.source.url_resolver == UrlResolver.yt_dlp:
+            restart_planejado_em = inicio + YOUTUBE_RESTART_INTERVAL_S + self._offset_restart_planejado_s()
+        elif self.source.url_resolver == UrlResolver.http_refresh:
+            # 0.3.27: o link renovável é buscado de novo a cada `refresh_interval_seconds`, como
+            # promete a opção. Antes, só era buscado quando o canal caía — com o token vencendo
+            # no meio da gravação, o canal caía primeiro e só depois renovava.
+            restart_planejado_em = inicio + self.source.refresh_interval_seconds + self._offset_restart_planejado_s()
 
         while True:
             if stop_event.is_set():
