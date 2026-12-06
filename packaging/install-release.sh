@@ -49,6 +49,27 @@ for f in pyproject.toml uv.lock .python-version; do
 done
 
 # Python gerenciado pelo uv, num lugar legível pelo usuário do serviço (não em /root).
+# A versão em uso nunca é apagada (06/12/2026). Antes, reinstalar o número que estava rodando
+# apagava a pasta debaixo do serviço: o gravador perdia os próprios arquivos até reiniciar, e se
+# a instalação falhasse no meio, o `current` ficava apontando para uma pasta vazia. Agora a
+# reinstalação vai para uma pasta nova (`<versão>-<data>`); a antiga fica, e o `current` só
+# troca quando a nova está pronta e conferida. Um venv não pode ser movido depois de criado
+# (os caminhos ficam gravados dentro dele), por isso a pasta nova já nasce com o nome final.
+# "Em uso" = a pasta do `current` E a pasta em que o serviço está rodando de fato (depois de uma
+# instalação sem --restart, o processo ainda roda na anterior). O 1º argumento do processo é o
+# python da release: /opt/lupa-recorder/releases/<pasta>/bin/python.
+EM_USO="$(readlink -f "$OPT/current" 2>/dev/null || true)"
+PID="$(systemctl show -p MainPID --value lupa-recorder 2>/dev/null || echo 0)"
+RODANDO=""
+if [ -n "$PID" ] && [ "$PID" != 0 ] && [ -r "/proc/$PID/cmdline" ]; then
+  RODANDO="$(dirname "$(dirname "$(tr '\0' '\n' < "/proc/$PID/cmdline" | head -1)")")"
+fi
+ALVO="$(readlink -f "$DESTINO" 2>/dev/null || true)"
+if [ -d "$DESTINO" ] && { [ "$ALVO" = "$EM_USO" ] || [ "$ALVO" = "$RODANDO" ]; }; then
+  DESTINO="$OPT/releases/$VERSAO-$(date +%Y%m%d-%H%M%S)"
+  echo "  a release $VERSAO está em uso — instalo ao lado, em $DESTINO, sem apagar a atual."
+fi
+
 export UV_PYTHON_INSTALL_DIR="$OPT/python"
 export UV_PYTHON_PREFERENCE=only-managed
 export UV_PROJECT_ENVIRONMENT="$DESTINO"
@@ -58,7 +79,7 @@ echo "== Instalando lupa-recorder $VERSAO em $DESTINO =="
 mkdir -p "$OPT/releases"
 
 if [ -d "$DESTINO" ]; then
-  echo "  release $VERSAO já existe — recriando o venv."
+  echo "  release $VERSAO já existe (não está em uso) — recriando o venv."
   rm -rf "$DESTINO"
 fi
 
@@ -73,8 +94,8 @@ if [ "$INSTALADA" != "$VERSAO" ]; then
 fi
 
 # troca atômica do symlink (ln -sfn não deixa janela sem alvo)
-ln -sfn "releases/$VERSAO" "$OPT/current"
-echo "  $OPT/current -> releases/$VERSAO"
+ln -sfn "releases/$(basename "$DESTINO")" "$OPT/current"
+echo "  $OPT/current -> releases/$(basename "$DESTINO")"
 
 systemctl daemon-reload || true
 
