@@ -83,6 +83,12 @@ def _idade_ytdlp_dias(versao: str, hoje: date) -> int | None:
         return None
 
 
+# ffmpeg do apt do Debian 12 (decisão de 06/12/2026): o Debian só aplica correções dentro da 5.1,
+# por isso não travamos o pacote (travar bloquearia as correções de segurança). Se a linha mudar
+# (outro Debian, outro repositório), os comandos de captura e corte precisam ser revalidados.
+FFMPEG_LINHA_ESPERADA = "5.1"
+
+
 def checar_ferramentas(
     cfg: Config | None = None,
     *,
@@ -95,7 +101,12 @@ def checar_ferramentas(
         caminho = which(ferramenta)
         if caminho:
             versao = _versao(caminho, rodar) if ferramenta == "ffmpeg" else None
-            out.append(Checagem(ferramenta, Status.ok, versao or caminho))
+            status = Status.ok
+            if versao and not versao.startswith(f"ffmpeg version {FFMPEG_LINHA_ESPERADA}."):
+                status = Status.aviso
+                versao += (f" — esperado {FFMPEG_LINHA_ESPERADA}.x (Debian 12); revalide captura e corte "
+                           "antes de seguir com esta versão")
+            out.append(Checagem(ferramenta, status, versao or caminho))
         else:
             out.append(Checagem(ferramenta, Status.falha, "não encontrado no PATH"))
 

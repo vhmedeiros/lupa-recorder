@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.27)
+## Mapa do código (0.3.28)
 
 | Módulo | Papel |
 |---|---|
@@ -123,7 +123,9 @@ livre.
   do venv da release, que **não está no PATH do systemd** — por isso todo binário externo é achado
   via `lupa_recorder.ferramentas.localizar()`, nunca `shutil.which` direto nem o nome solto na
   lista do comando (um teste em `tests/test_ferramentas.py` acusa, desde a 0.3.25). `ffmpeg`/`ffprobe`
-  continuam do apt (fixos pela release do Debian 12).
+  continuam do apt (fixos pela release do Debian 12; o pacote não é travado, para receber
+  correções — o `doctor` avisa se sair da linha 5.1, `FFMPEG_LINHA_ESPERADA`). Tailscale: versão
+  fixa no `bootstrap.sh` (`TAILSCALE_VERSION`), também sem travar o pacote.
 - `ruff.toml`: `target-version = "py311"` (não `py312`, ao contrário do repo Lupa) — desvio
   deliberado: Debian 12, a distro-alvo das máquinas de campo, vem com Python 3.11.
 - `src/lupa_recorder/` é código, git-tracked. **Nunca** dado de gravação aqui dentro — isso vai em
