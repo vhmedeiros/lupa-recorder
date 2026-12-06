@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.24**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.25**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.24 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.25 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.14 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -213,7 +213,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.24 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.25 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -570,6 +570,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.25 | Todo ffmpeg/ffprobe é achado pelo `localizar()` (captura, miniaturas, teste de fonte, saúde), como o corte e o doctor | #46 |
 | 0.3.24 | Registros de blocos já apagados saem do catálogo depois de 30 dias (antes, ficavam para sempre) | #45 |
 | 0.3.23 | A opção "Miniaturas" desligada passa a valer (antes, toda TV gerava); TV criada com o gravador ligado não é mais indexada como rádio | #44 |
 | 0.3.22 | Miniaturas: a hora só vira sprite 10 min depois de acabar (antes saía sem os últimos minutos), e a hora 23 de ontem também fecha | #43 |

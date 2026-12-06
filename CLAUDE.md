@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.24)
+## Mapa do código (0.3.25)
 
 | Módulo | Papel |
 |---|---|
@@ -121,7 +121,8 @@ livre.
   `.python-version` (3.11.18, instalado pelo uv — não depende do Python do Debian), dependências
   com `==` no `pyproject.toml` e `uv.lock` commitado. yt-dlp e deno vêm do lock e moram no `bin/`
   do venv da release, que **não está no PATH do systemd** — por isso todo binário externo é achado
-  via `lupa_recorder.ferramentas.localizar()`, nunca `shutil.which` direto. `ffmpeg`/`ffprobe`
+  via `lupa_recorder.ferramentas.localizar()`, nunca `shutil.which` direto nem o nome solto na
+  lista do comando (um teste em `tests/test_ferramentas.py` acusa, desde a 0.3.25). `ffmpeg`/`ffprobe`
   continuam do apt (fixos pela release do Debian 12).
 - `ruff.toml`: `target-version = "py311"` (não `py312`, ao contrário do repo Lupa) — desvio
   deliberado: Debian 12, a distro-alvo das máquinas de campo, vem com Python 3.11.

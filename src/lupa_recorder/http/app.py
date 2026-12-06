@@ -42,6 +42,7 @@ from lupa_recorder.catalog.models import (
     resumo_segmentos,
 )
 from lupa_recorder.config import Config, SourceConfig
+from lupa_recorder.ferramentas import localizar
 from lupa_recorder.http.auth import (
     TTL_PADRAO_S,
     query_escopo_assinada,
@@ -364,7 +365,7 @@ class _HandlerHttp(BaseHTTPRequestHandler):
 
     def _rota_health(self) -> None:
         problemas = list(self.ctx.config.validate_environment())
-        if not all(shutil.which(t) for t in ("ffmpeg", "ffprobe")):
+        if not all(localizar(t) for t in ("ffmpeg", "ffprobe")):
             problemas.append("ffmpeg/ffprobe ausente do PATH")
         ok = not problemas
         corpo = {

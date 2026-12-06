@@ -15,7 +15,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-import shutil
 import subprocess
 import time
 import urllib.error
@@ -23,6 +22,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+from lupa_recorder.ferramentas import localizar
 
 DIAS_RETENCAO_PADRAO = 5
 GB = 1024**3
@@ -276,7 +277,7 @@ def verificar_alcancavel(url: str, timeout_s: float = 10) -> tuple[bool, float |
 
 
 def _ffprobe_disponivel() -> bool:
-    return shutil.which("ffprobe") is not None
+    return localizar("ffprobe") is not None
 
 
 def contar_faixas_audio_e_legendas(url: str, timeout_s: float = 15) -> tuple[int | None, int | None]:
@@ -284,7 +285,7 @@ def contar_faixas_audio_e_legendas(url: str, timeout_s: float = 15) -> tuple[int
         return None, None
     try:
         saida = subprocess.run(
-            ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", url],
+            [localizar("ffprobe") or "ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", url],
             capture_output=True,
             text=True,
             timeout=timeout_s,
@@ -309,11 +310,12 @@ def testar_captura(
     """Captura curta de verdade, pra medir bitrate real (não só o nominal do master
     playlist). Segue as regras já aprendidas na Fase 0: nunca -reconnect* em HLS/YouTube.
     """
-    if not shutil.which("ffmpeg"):
+    ffmpeg = localizar("ffmpeg")
+    if not ffmpeg:
         raise ProbeError("ffmpeg não encontrado no PATH — rode o bootstrap.sh primeiro.")
 
     destino.parent.mkdir(parents=True, exist_ok=True)
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y"]
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostdin", "-y"]
 
     if protocolo == "youtube":
         if not url_audio_youtube:
