@@ -60,3 +60,33 @@ class TestGerarVttDoDia:
     def test_sem_nenhuma_miniatura_devolve_vtt_vazio_valido(self, tmp_path):
         vtt = gerar_vtt_do_dia(tmp_path, "tv-sem-dado", HOJE_16H30)
         assert vtt.startswith("WEBVTT")
+
+
+class TestFechamentoDaHora:
+    """06/12/2026: a hora virava sprite no minuto em que acabava, antes de o último bloco ter
+    miniaturas; e a hora 23 nunca virava sprite."""
+
+    def test_hora_so_fecha_10_min_depois_e_ate_la_fica_avulsa(self, tmp_path):
+        _criar_miniaturas_da_hora(tmp_path, "tv-x", HOJE_16H30, hora=15)
+        as_16h05 = datetime(2026, 8, 28, 16, 5)
+        assert montar_sprites_pendentes(tmp_path, "tv-x", as_16h05) == []
+        vtt = gerar_vtt_do_dia(tmp_path, "tv-x", as_16h05)
+        assert "155900_000.jpg" in vtt  # a hora 15 aparece, ainda em miniaturas avulsas
+        montados = montar_sprites_pendentes(tmp_path, "tv-x", datetime(2026, 8, 28, 16, 10))
+        assert [p.name for p in montados] == ["15.jpg"]
+
+    def test_hora_23_de_ontem_fecha_depois_da_meia_noite(self, tmp_path):
+        from lupa_recorder.thumbs.manager import atualizar_dia
+
+        ontem = datetime(2026, 8, 28, 23, 0)
+        _criar_miniaturas_da_hora(tmp_path, "tv-x", ontem, hora=23)
+        pasta = pasta_thumbs_do_dia(tmp_path, "tv-x", ontem)
+
+        atualizar_dia(tmp_path, "tv-x", datetime(2026, 8, 29, 0, 5))  # 5 min depois: ainda não
+        assert not (pasta / "sprites" / "23.jpg").exists() and not (pasta / ".fechado").exists()
+        assert "235900_000.jpg" in (pasta / "2026-08-28.vtt").read_text()
+
+        atualizar_dia(tmp_path, "tv-x", datetime(2026, 8, 29, 0, 12))
+        assert (pasta / "sprites" / "23.jpg").exists() and (pasta / ".fechado").exists()
+        vtt = (pasta / "2026-08-28.vtt").read_text()
+        assert "sprites/23.jpg" in vtt and "235900_000.jpg" not in vtt
