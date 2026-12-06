@@ -508,8 +508,8 @@ class SourceSupervisor:
         """Roda em background (`asyncio.ensure_future`, não `await`) — miniatura nunca
         pode atrasar o laço de vigilância da captura (plano §11.4: "a captura sempre
         ganha"). Só `kind=tv` — rádio não tem frame."""
-        if self.system_root is None or self.source.kind != SourceKind.tv:
-            return
+        if self.system_root is None or self.source.kind != SourceKind.tv or not self.source.thumbnails:
+            return  # 0.3.23: a opção "Miniaturas" desligada era ignorada
         iniciado_em = started_at_do_arquivo(caminho)
         if iniciado_em is None:
             return

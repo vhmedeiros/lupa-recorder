@@ -61,6 +61,7 @@ class GerenteDeFontes:
         *,
         tier_por_fonte: dict[str, Tier],
         slugs_tv: list[str],
+        slugs_miniaturas: list[str] | None = None,
         criar_supervisor: Callable[..., SourceSupervisor] = SourceSupervisor,
     ):
         self.data_root = data_root
@@ -71,6 +72,8 @@ class GerenteDeFontes:
         # releem a cada ciclo.
         self.tier_por_fonte = tier_por_fonte
         self.slugs_tv = slugs_tv
+        # 0.3.23: só as TVs com a opção "Miniaturas" ligada (antes, toda TV gerava)
+        self.slugs_miniaturas = slugs_miniaturas if slugs_miniaturas is not None else []
         self._criar = criar_supervisor
         self._ativas: dict[str, _Ativa] = {}
         self._lock = asyncio.Lock()
@@ -122,6 +125,11 @@ class GerenteDeFontes:
             self.slugs_tv.append(fonte.slug)
         if fonte.kind != SourceKind.tv and fonte.slug in self.slugs_tv:
             self.slugs_tv.remove(fonte.slug)
+        quer_miniaturas = fonte.kind == SourceKind.tv and fonte.thumbnails
+        if quer_miniaturas and fonte.slug not in self.slugs_miniaturas:
+            self.slugs_miniaturas.append(fonte.slug)
+        if not quer_miniaturas and fonte.slug in self.slugs_miniaturas:
+            self.slugs_miniaturas.remove(fonte.slug)
         logger.info("iniciando %s (%s)", fonte.slug, fonte.protocol)
 
     async def _parar(self, slug: str) -> None:
@@ -138,6 +146,8 @@ class GerenteDeFontes:
             logger.exception("%s: erro ao parar", slug)
         if slug in self.slugs_tv:
             self.slugs_tv.remove(slug)
+        if slug in self.slugs_miniaturas:
+            self.slugs_miniaturas.remove(slug)
         # tier fica no mapa: o acervo da fonte removida expira pelo GC normalmente
         logger.info("parado %s", slug)
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Collection
 from pathlib import Path
 
 from lupa_recorder.ferramentas import localizar
@@ -72,7 +73,7 @@ def indexar(caminho: Path, *, tem_video: bool, timeout: float = 30) -> str | Non
     return json.dumps(calcular_cortes(pacotes, so_chave=tem_video), separators=(",", ":"))
 
 
-async def preencher_pendentes(conn, fontes_tv: set[str], stop_event, *, dias: int = 2, intervalo_s: float = 60, sleep=None) -> None:
+async def preencher_pendentes(conn, fontes_tv: Collection[str], stop_event, *, dias: int = 2, intervalo_s: float = 60, sleep=None) -> None:
     """Indexa, em segundo plano, os segmentos gravados antes do índice existir (ou cujo ffprobe
     falhou na promoção): os dos últimos `dias`, do mais novo para o mais antigo, poucos por
     ciclo — nunca disputa CPU com a captura. Falha vira `[[0, 0.0]]` (segmento inteiro) para não

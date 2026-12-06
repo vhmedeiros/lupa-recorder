@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.22)
+## Mapa do código (0.3.23)
 
 | Módulo | Papel |
 |---|---|
@@ -82,7 +82,9 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
   além de placa e ALSA, e não pode gerar root. Precisa escrever em outro lugar? Ajuste lá.
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - Listas compartilhadas com o GC/miniaturas são mutadas **no lugar** pelo gerente (os laços
-  releem a cada ciclo) — não troque por cópias.
+  releem a cada ciclo) — não troque por cópias. Foi uma cópia da partida que fez TV criada com o
+  gravador ligado ser indexada como rádio (até 0.3.22). `slugs_tv` = todas as TVs (índice de
+  pedaços); `slugs_miniaturas` = só as com `thumbnails` ligado (0.3.23).
 
 ## Onde está o plano — leia antes de codar
 

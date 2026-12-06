@@ -225,3 +225,22 @@ async def test_sem_permissao_no_yaml_nao_aplica_e_reporta(tmp_path, monkeypatch)
     assert not await config_remota.sincronizar_uma_vez(cfg, g, tmp_path / "c.yaml", estado, buscar_fn=lambda *a: (200, nova))
     assert "não consegui gravar" in estado.erro and estado.versao_aplicada == 1
     assert g.fontes[0].url == "http://x/a"  # nada aplicado
+
+
+async def test_listas_de_tv_e_de_miniaturas_seguem_a_configuracao(tmp_path, monkeypatch):
+    """0.3.23: TV com "Miniaturas" desligada fica fora do laço de miniaturas, mas continua TV
+    (o índice de pedaços precisa saber que tem vídeo, inclusive de canal criado com o gravador ligado)."""
+    SupervisorFalso.criados = []
+    monkeypatch.setattr(mod_gerente, "remuxar_orfaos", lambda *a, **k: [])
+    tvs, mini = [], []
+    g = GerenteDeFontes(tmp_path, None, tmp_path, None, tier_por_fonte={}, slugs_tv=tvs, slugs_miniaturas=mini,
+                        criar_supervisor=SupervisorFalso)
+    com = SourceConfig(id=1, slug="tv-com", kind="tv", protocol="hls", url="http://x/a", thumbnails=True)
+    sem = SourceConfig(id=2, slug="tv-sem", kind="tv", protocol="hls", url="http://x/b", thumbnails=False)
+    await g.aplicar([com, sem])
+    assert tvs == ["tv-com", "tv-sem"] and mini == ["tv-com"]
+    await g.aplicar([com, sem.model_copy(update={"thumbnails": True})])  # ligou a opção na Lupa
+    assert sorted(mini) == ["tv-com", "tv-sem"]
+    await g.aplicar([sem.model_copy(update={"thumbnails": True})])  # removeu o canal
+    assert tvs == ["tv-sem"] and mini == ["tv-sem"]
+    await g.aplicar([])
