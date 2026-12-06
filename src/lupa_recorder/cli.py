@@ -359,6 +359,7 @@ async def _supervisionar_todas_as_fontes(cfg: Config, caminho_channels: Path) ->
     system_root = cfg.agent.paths.system_root
     tier_por_fonte: dict = {}
     slugs_tv: list[str] = []
+    slugs_miniaturas: list[str] = []
     gerente = GerenteDeFontes(
         data_root,
         catalog_conn,
@@ -366,6 +367,7 @@ async def _supervisionar_todas_as_fontes(cfg: Config, caminho_channels: Path) ->
         _live_root_utilizavel(cfg.agent.paths.live_root),
         tier_por_fonte=tier_por_fonte,
         slugs_tv=slugs_tv,
+        slugs_miniaturas=slugs_miniaturas,
     )
     tarefas = [gerente.rodar(list(cfg.channels.sources), stop_event)]
     tarefas.append(
@@ -381,13 +383,13 @@ async def _supervisionar_todas_as_fontes(cfg: Config, caminho_channels: Path) ->
             watermark_low=cfg.agent.retention.watermark_low_data,
         )
     )
-    tarefas.append(executar_loop_thumbs(system_root, slugs_tv, stop_event))
+    tarefas.append(executar_loop_thumbs(system_root, slugs_miniaturas, stop_event))
 
     # Índice de fatias dos segmentos gravados antes da 0.2.3 (playlist em pedaços de ~6 s).
     tarefas.append(
-        preencher_fatias_pendentes(
-            catalog_conn, {f.slug for f in cfg.channels.sources if f.kind == "tv"}, stop_event
-        )
+        # a lista do gerente, não uma cópia da partida (0.3.23): uma TV criada com o gravador
+        # ligado entrava aqui como rádio, e o índice de pedaços saía sem os quadros-chave
+        preencher_fatias_pendentes(catalog_conn, slugs_tv, stop_event)
     )
 
     # Heartbeat, cortes de clipe e config vinda da Lupa — só com [lupa] no agent.toml.

@@ -476,7 +476,9 @@ class TestIntegracaoComCatalogo:
 
 
 class TestIntegracaoComThumbnails:
-    async def test_fonte_tv_gera_thumbnails_e_marca_no_catalogo(self, tmp_path):
+    @pytest.mark.parametrize("ligada", [True, False])
+    async def test_fonte_tv_gera_thumbnails_e_marca_no_catalogo(self, tmp_path, ligada):
+        """0.3.23: com a opção "Miniaturas" desligada, a TV não gera (antes, gerava sempre)."""
         conn = conectar(tmp_path / "system" / "catalogo.sqlite3")
         pasta = pasta_do_dia(tmp_path / "data", "tv-teste", None)
         pasta.mkdir(parents=True, exist_ok=True)
@@ -499,7 +501,8 @@ class TestIntegracaoComThumbnails:
 
         launcher = LauncherFalso(lambda: ProcessoFalso())
         sup = _supervisor(
-            source_overrides={"slug": "tv-teste", "kind": "tv", "protocol": "hls", "url": "https://x.com/live.m3u8"},
+            source_overrides={"slug": "tv-teste", "kind": "tv", "protocol": "hls", "url": "https://x.com/live.m3u8",
+                              "thumbnails": ligada},
             data_root=tmp_path / "data",
             launcher=launcher,
             agora=relogio.agora,
@@ -513,9 +516,10 @@ class TestIntegracaoComThumbnails:
         await sup._ciclo(stop)
         await asyncio.sleep(0.05)  # dá tempo da tarefa de background (ensure_future) rodar
 
-        assert len(chamadas_extrator) == 1
+        assert len(chamadas_extrator) == (1 if ligada else 0)
         segmentos = listar_segmentos(conn, source_slug="tv-teste")
-        assert segmentos[0].has_thumbnails is True
+        if ligada:
+            assert segmentos[0].has_thumbnails is True
         conn.close()
 
     async def test_fonte_radio_nunca_gera_thumbnails(self, tmp_path):
