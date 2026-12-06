@@ -26,7 +26,7 @@ from importlib.metadata import PackageNotFoundError, version
 from lupa_recorder import __version__
 from lupa_recorder.config import Config
 from lupa_recorder.ferramentas import localizar
-from lupa_recorder.health.checks import _parsear_offset_chrony
+from lupa_recorder.health.checks import _parsear_offset_chrony, chrony_sincronizado
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +60,8 @@ def _offset_relogio_ms() -> int | None:
         saida = subprocess.run([chronyc, "tracking"], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
+    if not chrony_sincronizado(saida.stdout):
+        return None  # 0.3.29: "não sincronizado" não é "0 ms"; a Lupa mostra "—"
     offset = _parsear_offset_chrony(saida.stdout)
     return None if offset is None else round(offset * 1000)
 

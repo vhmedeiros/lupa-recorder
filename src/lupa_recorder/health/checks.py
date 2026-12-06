@@ -170,6 +170,16 @@ def _parsear_offset_chrony(saida: str) -> float | None:
     return None
 
 
+def chrony_sincronizado(saida: str) -> bool:
+    """`Leap status : Not synchronised` (achado de 06/12/2026, conferido com o chrony do Debian 12):
+    sem servidor de hora, o chrony mostra `System time : 0.000000000` — diferença zero — e a
+    checagem dizia "sincronizado (offset 0 ms)". O que vale é o `Leap status`."""
+    for linha in saida.splitlines():
+        if linha.strip().startswith("Leap status"):
+            return "not synchronised" not in linha.lower()
+    return True  # saída sem a linha (versão antiga do chrony): fica só o offset
+
+
 def checar_relogio(*, which=shutil.which, rodar: Rodar = _rodar) -> Checagem:
     """`chrony` é obrigatório (plano §1.8) e o offset tem que ser < 2s (gap 2) — um
     gravador com relógio errado nomeia os segmentos na hora errada e a barra do dia fica
@@ -184,6 +194,8 @@ def checar_relogio(*, which=shutil.which, rodar: Rodar = _rodar) -> Checagem:
         return Checagem("relógio", Status.aviso, f"chronyc falhou: {exc}")
     if proc.returncode != 0:
         return Checagem("relógio", Status.aviso, "chronyc tracking retornou erro (chrony parado?)")
+    if not chrony_sincronizado(proc.stdout):
+        return Checagem("relógio", Status.falha, "não sincronizado — o chrony não alcança nenhum servidor de hora")
     offset = _parsear_offset_chrony(proc.stdout)
     if offset is None:
         return Checagem("relógio", Status.aviso, "não consegui ler o offset da saída do chronyc")

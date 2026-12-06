@@ -293,3 +293,33 @@ def test_ffmpeg_fora_da_linha_5_1_vira_aviso():
                             hoje=date(2026, 12, 1))
     ffmpeg = next(c for c in cs if c.nome == "ffmpeg")
     assert ffmpeg.status == Status.aviso and "esperado 5.1.x" in ffmpeg.detalhe
+
+
+# Saída real do chronyc no Debian 12 sem servidor de hora (conferida no Docker em 06/12/2026).
+TRACKING_NAO_SINCRONIZADO = """Reference ID    : 00000000 ()
+Stratum         : 0
+Ref time (UTC)  : Thu Jan 01 00:00:00 1970
+System time     : 0.000000000 seconds fast of NTP time
+Last offset     : +0.000000000 seconds
+RMS offset      : 0.000000000 seconds
+Frequency       : 0.000 ppm slow
+Residual freq   : +0.000 ppm
+Skew            : 0.000 ppm
+Root delay      : 1.000000000 seconds
+Root dispersion : 1.000000000 seconds
+Update interval : 0.0 seconds
+Leap status     : Not synchronised
+"""
+
+
+def test_relogio_nao_sincronizado_e_falha_mesmo_com_offset_zero(monkeypatch):
+    """Item 34: o chrony sem servidor mostra offset 0, e a checagem dizia "sincronizado"."""
+    from lupa_recorder.sync import heartbeat
+
+    c = checar_relogio(which=lambda _: "/usr/bin/chronyc", rodar=lambda _: _cp(0, TRACKING_NAO_SINCRONIZADO))
+    assert c.status == Status.falha and "não sincronizado" in c.detalhe
+    assert checar_relogio(which=lambda _: "/usr/bin/chronyc", rodar=lambda _: _cp(0, TRACKING_OK)).status == Status.ok
+
+    monkeypatch.setattr(heartbeat.shutil, "which", lambda _: "/usr/bin/chronyc")
+    monkeypatch.setattr(heartbeat.subprocess, "run", lambda *a, **k: _cp(0, TRACKING_NAO_SINCRONIZADO))
+    assert heartbeat._offset_relogio_ms() is None  # "—" na Lupa, não "0 ms"
