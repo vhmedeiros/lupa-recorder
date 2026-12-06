@@ -48,6 +48,9 @@ ORDEM_SACRIFICIO: tuple[Tier, ...] = (Tier.background, Tier.standard, Tier.criti
 PRAZO_MAXIMO_DIAS = max(RETENCAO_DIAS_POR_TIER.values())
 QUARENTENA_DIAS = 7  # decisão de 04/12/2026
 EVENTOS_DIAS = 30  # decisão de 04/12/2026
+# Registro de bloco já apagado (`purged`): o arquivo saiu, a linha ficava para sempre (~9 mil por
+# dia no casa-01). Fica 30 dias, para o Estúdio ainda dizer "expirado" no dia; depois sai (06/12/2026).
+APAGADOS_DIAS = 30
 SUFIXO_QUARENTENA = ".quarentena"
 
 
@@ -299,6 +302,16 @@ def apagar_eventos_antigos(conn: Connection, agora_utc: datetime | None = None) 
     return conn.execute("DELETE FROM event WHERE created_at < ?", (limite,)).rowcount
 
 
+def apagar_registros_de_blocos_apagados(conn: Connection, agora: datetime | None = None) -> int:
+    """Só linhas `purged` (o arquivo já não existe). `started_at` é o horário local com fuso; a
+    comparação pela data (`< 'AAAA-MM-DD'`) não depende do fuso."""
+    agora = agora or datetime.now()
+    limite = (agora - timedelta(days=APAGADOS_DIAS)).date().isoformat()
+    return conn.execute(
+        "DELETE FROM segment WHERE state = 'purged' AND started_at < ?", (limite,)
+    ).rowcount
+
+
 def _registrar_sistema(conn: Connection, r: ResultadoSistema, watermark_high: float) -> None:
     texto = (
         f"disco do sistema em {r.uso_antes:.0%} (> {watermark_high:.0%}): "
@@ -355,10 +368,12 @@ async def executar_loop(
             # cópia: o gerente muda o dicionário no laço principal enquanto a thread lê
             arquivos = await asyncio.to_thread(limpar_arquivos, data_root, system_root, dict(tier_por_fonte))
             eventos = apagar_eventos_antigos(conn)
-            if arquivos.quarentena or arquivos.dias_de_miniaturas or eventos:
+            registros = apagar_registros_de_blocos_apagados(conn)
+            if arquivos.quarentena or arquivos.dias_de_miniaturas or eventos or registros:
                 logger.info(
-                    "gc: %d da quarentena, %d dia(s) de miniaturas, %d evento(s) antigo(s) apagados",
-                    arquivos.quarentena, arquivos.dias_de_miniaturas, eventos,
+                    "gc: %d da quarentena, %d dia(s) de miniaturas, %d evento(s) antigo(s), "
+                    "%d registro(s) de bloco apagado apagados",
+                    arquivos.quarentena, arquivos.dias_de_miniaturas, eventos, registros,
                 )
         except Exception:
             logging.getLogger(__name__).exception("gc: erro inesperado na limpeza de arquivos")
