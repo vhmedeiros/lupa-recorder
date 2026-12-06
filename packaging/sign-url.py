@@ -15,9 +15,6 @@ Sem dependência nenhuma — só a stdlib. Por padrão lê o `hmac_secret` do
     # ao vivo de um canal (HLS curto, atraso ~6–10 s) — abre direto no VLC:
     echo "http://100.x.y.z:8383$(sudo python3 sign-url.py live tv-cultura)"
 
-Atalho pra playlist: o `run` já imprime uma URL assinada (TTL 24 h) por fonte no boot —
-`journalctl -u lupa-recorder | grep 'playlist ('`.
-
 Passe `--secret <valor>` pra não ler o arquivo, ou `--config <caminho>` pra outro agent.toml.
 """
 

@@ -243,6 +243,11 @@ def _parsear_range(header: str | None, tamanho: int) -> tuple[int, int] | str | 
 
 class _HandlerHttp(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # 0.3.20: conexão parada há 60 s (nada chega nem sai) é fechada. Com HTTP/1.1 a conexão fica
+    # aberta entre um pedido e outro; sem limite, cada navegador que sumia sem fechar prendia uma
+    # thread para sempre. Vale para cada espera, não para a conexão inteira: vídeo em andamento
+    # não é cortado.
+    timeout = 60
     server_version = "lupa-recorder"
 
     @property

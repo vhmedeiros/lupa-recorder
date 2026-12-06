@@ -355,3 +355,28 @@ def test_ao_vivo_nao_aceita_token_de_dia(servidor):
 def test_ao_vivo_sem_ffmpeg_rodando_da_404(servidor):
     status, _, _ = _req(servidor, "GET", f"/v1/live/tv-y/index.m3u8?{_q_ao_vivo('tv-y')}")
     assert status == 404
+
+
+def test_conexao_parada_e_fechada(servidor, monkeypatch):
+    """0.3.20: sem limite, uma conexão aberta e esquecida prendia uma thread do servidor para sempre."""
+    import socket
+    import time
+
+    from lupa_recorder.http.app import _HandlerHttp
+
+    assert _HandlerHttp.timeout == 60
+    monkeypatch.setattr(_HandlerHttp, "timeout", 0.5)
+    with socket.create_connection(servidor.server_address, timeout=5) as s:
+        inicio = time.monotonic()
+        assert s.recv(1024) == b""  # o servidor fecha sem que nada tenha sido enviado
+        assert time.monotonic() - inicio < 3
+
+
+def test_run_nao_escreve_link_assinado_no_log():
+    """0.3.20: o `run` imprimia um link assinado (24 h) por canal, guardado no journal."""
+    import inspect
+
+    from lupa_recorder import cli
+
+    fonte = inspect.getsource(cli._supervisionar_todas_as_fontes)
+    assert "assinada(" not in fonte and "sign-url.py" in fonte

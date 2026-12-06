@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.19)
+## Mapa do código (0.3.20)
 
 | Módulo | Papel |
 |---|---|
@@ -68,6 +68,9 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
   trava o ffmpeg e para a gravação. Nunca pare de ler antes de o processo acabar.
 - Laço que espera entre uma volta e outra **sempre** acorda com o `stop_event` (0.3.10): um
   `sleep(60)` puro segurava a parada por até 60 s, e o serviço só espera 30 s.
+- Link assinado **nunca** vai para log nem para saída que se cola (0.3.20): o `run` imprimia um por
+  canal (24 h) e a instalação mostrava o `systemctl status`, com o link de cada canal na linha de
+  comando do ffmpeg. Link de teste, só na hora: `packaging/sign-url.py`.
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - Listas compartilhadas com o GC/miniaturas são mutadas **no lugar** pelo gerente (os laços
   releem a cada ciclo) — não troque por cópias.
