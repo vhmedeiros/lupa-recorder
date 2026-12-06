@@ -60,6 +60,9 @@ def test_player_serve_html_sem_token(servidor):
     texto = corpo.decode()
     assert "<video" in texto and "hls.js" in texto
     assert headers["access-control-allow-origin"] == "*"
+    # 0.3.19: versão exata com conferência do arquivo, e só a playlist desta máquina
+    assert "hls.js@1.7.4/" in texto and 'integrity="sha384-' in texto and 'crossorigin="anonymous"' in texto
+    assert "hls.js@1/" not in texto and "recusado: só playlist desta máquina" in texto
 
 
 def test_health_responde_sem_token(servidor):

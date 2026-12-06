@@ -9,11 +9,22 @@ no caminho. Sem token: a página é HTML estático e não expõe nada; a `.m3u8`
 carrega continua exigindo o token de escopo `?e=&s=` na URL.
 
 `hls.js` vem do CDN (o PC que abre a página tem internet; o agente não precisa ter).
+
+**Segurança (0.3.19, gravador; 0.1.12, leitor):**
+- versão exata (1.7.4, a mesma testada no Estúdio em 01/12/2026) com conferência `integrity`: se o
+  CDN entregar outro arquivo, o navegador não roda. O código abaixo foi conferido baixando do
+  jsDelivr e do unpkg (iguais). Trocar a versão = trocar os dois juntos;
+- só toca a playlist da própria máquina: `?src=` com outro site é recusado;
+- pelo domínio da Lupa, esta página não abre (o Caddy responde 404 desde 04/12/2026); só pela tailnet.
 """
+
 
 from __future__ import annotations
 
-PAGINA_PLAYER = """<!doctype html>
+HLS_JS_VERSAO = "1.7.4"
+HLS_JS_INTEGRIDADE = "sha384-p9vgU/7IYJWd3I4STrtqxqR/2cAQlhIX7D/HrTnIMEjjcUox165b7se7sxmm3zDg"
+
+_PAGINA = """<!doctype html>
 <meta charset="utf-8">
 <title>lupa-recorder — player</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -24,7 +35,7 @@ PAGINA_PLAYER = """<!doctype html>
 </style>
 <video id="v" controls autoplay muted playsinline></video>
 <pre id="log"></pre>
-<script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@VERSAO/dist/hls.min.js" integrity="INTEGRIDADE" crossorigin="anonymous"></script>
 <script>
 (function () {
   var L = document.getElementById('log'), v = document.getElementById('v');
@@ -33,6 +44,8 @@ PAGINA_PLAYER = """<!doctype html>
   }
   var q = new URLSearchParams(location.search);
   var src = q.get('src');
+  // só a playlist desta máquina: endereço com outro site (http://, //, javascript:...) é recusado
+  if (src && /^([a-z][a-z0-9+.-]*:|\\/\\/|\\\\)/i.test(src)) { log('recusado: só playlist desta máquina'); return; }
   if (!src) {
     var fonte = q.get('fonte'), dia = q.get('dia'), e = q.get('e'), s = q.get('s');
     if (fonte && dia && e && s) src = 'play/' + fonte + '/' + dia + '.m3u8?e=' + e + '&s=' + s;
@@ -63,3 +76,5 @@ PAGINA_PLAYER = """<!doctype html>
 })();
 </script>
 """
+
+PAGINA_PLAYER = _PAGINA.replace("VERSAO", HLS_JS_VERSAO).replace("INTEGRIDADE", HLS_JS_INTEGRIDADE)
