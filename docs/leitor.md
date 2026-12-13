@@ -84,6 +84,9 @@ algumas TVs do legado. TV sai em MP4 com capa, rádio em MP3.
 5. Quando a máquina aparecer online: **Gerenciar pela Lupa** → em **"Canais encontrados na máquina"**, clique em **Adicionar** e escolha o veículo.
 
 **Atualizar:** copie a versão nova do repositório e rode o mesmo `install.ps1`. Os dados e a configuração ficam.
+Se o serviço não parar em 90 s (leitor ocupado, por exemplo servindo a transcrição ao vivo), o instalador encerra o
+processo; durante a troca, a recuperação do Windows fica desligada, para não religar a versão antiga (achado na
+BOV06, 13/12/2026: `Stop-Service` desistia e o serviço voltava na versão anterior).
 
 ## Configuração (`C:\lupa-leitor\leitor.toml`)
 

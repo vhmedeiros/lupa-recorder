@@ -56,6 +56,24 @@ function Rodar([string]$exe, [string[]]$argumentos) {
     if ($LASTEXITCODE -ne 0) { throw "falhou: $exe $($argumentos -join ' ') (codigo $LASTEXITCODE)" }
 }
 
+function Parar-Servico([string]$nome) {
+    # Stop-Service desistia (BOV06, 13/12/2026) com o leitor ocupado servindo a transcricao ao vivo, e a
+    # recuperacao do Windows religava a versao antiga. Aqui: sem recuperacao durante a troca, pede a parada,
+    # espera ate 90 s e, se nao parar, encerra o WinSW e o leitor (e os ffmpeg deles) a forca.
+    $s = Get-Service -Name $nome -ErrorAction SilentlyContinue
+    if (-not $s -or $s.Status -eq 'Stopped') { return }
+    sc.exe failure $nome reset= 0 actions= '""' | Out-Null
+    sc.exe stop $nome | Out-Null
+    try { $s.WaitForStatus('Stopped', (New-TimeSpan -Seconds 90)) } catch {
+        Write-Host "  o servico nao parou em 90 s; encerrando o processo" -ForegroundColor Yellow
+        $id = (Get-CimInstance Win32_Service -Filter "Name='$nome'").ProcessId
+        if ($id) { taskkill /F /T /PID $id 2>&1 | Out-Null }
+        Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$Raiz\*" } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        $s.WaitForStatus('Stopped', (New-TimeSpan -Seconds 30))
+    }
+}
+
 Exigir-Admin
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $versao = ([regex]::Match((Get-Content (Join-Path $Repo 'src\lupa_leitor\__init__.py') -Raw), '__version__ = "([^"]+)"')).Groups[1].Value
@@ -98,7 +116,7 @@ $env:UV_PROJECT_ENVIRONMENT = $venv
 if (Test-Path $venv) {
     $alvoAtual = (Get-Item (Join-Path $Raiz 'current') -ErrorAction SilentlyContinue).Target
     if ($alvoAtual -and ((@($alvoAtual)[0]).TrimEnd('\') -eq $venv.TrimEnd('\'))) {
-        Stop-Service -Name $SERVICO -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3
+        Parar-Servico $SERVICO; Start-Sleep -Seconds 3
     }
     Remove-Item $venv -Recurse -Force
 }
@@ -159,7 +177,7 @@ Passo '4. Servico do Windows "Lupa Leitor"'
 # a vigia nao pode religar o servico no meio da atualizacao
 if (Get-ScheduledTask -TaskName $VIGIA -ErrorAction SilentlyContinue) { Disable-ScheduledTask -TaskName $VIGIA | Out-Null }
 $existe = Get-Service -Name $SERVICO -ErrorAction SilentlyContinue
-if ($existe -and $existe.Status -ne 'Stopped') { Stop-Service -Name $SERVICO -Force; Start-Sleep -Seconds 3 }
+if ($existe) { Parar-Servico $SERVICO; Start-Sleep -Seconds 3 }
 $current = Join-Path $Raiz 'current'
 if (Test-Path $current) { cmd /c rmdir "$current" | Out-Null }
 New-Item -ItemType Junction -Path $current -Target $venv | Out-Null
