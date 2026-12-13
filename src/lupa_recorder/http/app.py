@@ -64,6 +64,8 @@ ROTA_PLAY = re.compile(r"^/v1/play/([a-z0-9-]+)/(\d{4}-\d{2}-\d{2})\.m3u8$")
 ROTA_SEG = re.compile(r"^/v1/seg/([a-z0-9-]+)/(\d{4}-\d{2}-\d{2})/(\d{6})\.ts$")
 ROTA_THUMBS = re.compile(r"^/v1/thumbs/([a-z0-9-]+)/(.+)$")
 ROTA_DAY = re.compile(r"^/v1/day/([a-z0-9-]+)/(\d{4}-\d{2}-\d{2})\.json$")
+# só o áudio do bloco (transcrição ao vivo): HHMMSS no gravador, AAAAMMDDHHMMSS no leitor do legado
+ROTA_AUDIO = re.compile(r"^/v1/audio/([a-z0-9-]+)/(\d{4}-\d{2}-\d{2})/(\d{6}|\d{14})\.mka$")
 ROTA_LIVE = re.compile(r"^/v1/live/([a-z0-9-]+)/(index\.m3u8|\d{1,9}\.ts)$")
 # O token do ao vivo usa o mesmo HMAC de escopo, com este "dia" fixo — não tem data, e um
 # token de um dia qualquer não deve abrir o ao vivo (nem o contrário).
@@ -329,6 +331,11 @@ class _HandlerHttp(BaseHTTPRequestHandler):
             if self._auth_escopo_ok(slug, data_iso, params):
                 self._rota_seg(slug, data_iso, hhmmss)
             return
+        if m := ROTA_AUDIO.match(caminho):
+            slug, data_iso, chave = m.groups()
+            if self._auth_escopo_ok(slug, data_iso, params):
+                self._rota_audio(slug, data_iso, chave)
+            return
         if m := ROTA_DAY.match(caminho):
             slug, data_iso = m.groups()
             if self._auth_escopo_ok(slug, data_iso, params):
@@ -474,6 +481,27 @@ class _HandlerHttp(BaseHTTPRequestHandler):
         if alvo is None or not alvo.is_file():
             return self._erro(404, "segmento não encontrado")
         self._servir_arquivo(alvo, "video/mp2t")
+
+    def _arquivo_do_bloco(self, slug: str, data_iso: str, chave: str) -> Path | None:
+        """O arquivo do bloco no disco (o leitor do legado troca: lá o bloco é o MP4/MP3 do legado)."""
+        if slug not in self.ctx.slugs or len(chave) != 6:
+            return None
+        alvo = resolver_dentro(self.ctx.config.agent.paths.data_root, slug, data_iso, f"{chave}.ts")
+        return alvo if alvo is not None and alvo.is_file() else None
+
+    def _rota_audio(self, slug: str, data_iso: str, chave: str) -> None:
+        from lupa_recorder.http.audio import SEM_AUDIO, extrair_audio
+
+        arquivo = self._arquivo_do_bloco(slug, data_iso, chave)
+        if arquivo is None:
+            return self._erro(404, "bloco não encontrado")
+        dados, erro = extrair_audio(arquivo)
+        if erro == SEM_AUDIO:
+            return self._erro(404, erro)
+        if erro:
+            logger.warning("áudio de %s/%s/%s falhou: %s", slug, data_iso, chave, erro)
+            return self._erro(500, "não consegui tirar o áudio do bloco")
+        self._corpo(dados, "audio/x-matroska")
 
     def _rota_thumbs(self, slug: str, resto: str, query_bruta: str) -> None:
         if slug not in self.ctx.slugs:

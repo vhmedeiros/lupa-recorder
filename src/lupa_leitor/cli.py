@@ -142,6 +142,11 @@ async def _rodar(cfg: ConfigLeitor, caminho_canais: Path) -> int:
     finally:
         encerrar_servidores(servidores)
         conn.close()
+    if not parar.is_set():
+        # 0.1.16: o leitor parou sem ninguém pedir. Sai com erro: no Windows, o WinSW só pede a recuperação
+        # (reiniciar) quando o código de saída não é 0; com 0, o serviço ficava parado.
+        logger.error("o leitor parou sem pedido de parada; saindo com erro para o Windows reiniciar o serviço")
+        return 1
     logger.info("parado.")
     return 0
 

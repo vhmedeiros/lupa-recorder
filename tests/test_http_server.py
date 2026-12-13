@@ -380,3 +380,73 @@ def test_run_nao_escreve_link_assinado_no_log():
 
     fonte = inspect.getsource(cli._supervisionar_todas_as_fontes)
     assert "assinada(" not in fonte and "sign-url.py" in fonte
+
+
+# ── só o áudio do bloco (transcrição ao vivo) ────────────────────────────────
+
+
+def _audio_url(servidor) -> str:
+    seg = _primeiro_segmento_url(servidor)  # .../v1/seg/radio-x/<dia>/<HHMMSS>.ts?<token>
+    caminho, query = seg.split("?", 1)
+    return caminho.replace("/v1/seg/", "/v1/audio/").removesuffix(".ts") + ".mka?" + query
+
+
+def test_audio_do_bloco_sem_o_video(servidor, monkeypatch):
+    import subprocess
+
+    from lupa_recorder.http import audio
+
+    pedidos = []
+
+    def rodar(cmd, **_):
+        pedidos.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"MKA-AUDIO", stderr=b"")
+
+    monkeypatch.setattr(audio, "localizar", lambda nome: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(audio.subprocess, "run", rodar)
+    status, headers, corpo = _req(servidor, "GET", _audio_url(servidor))
+
+    assert status == 200 and corpo == b"MKA-AUDIO"
+    assert headers["content-type"] == "audio/x-matroska"
+    cmd = pedidos[0]
+    assert cmd[cmd.index("-map") + 1] == "0:a:0" and "-vn" in cmd
+    assert cmd[cmd.index("-c") + 1] == "copy"  # sem recodificar: o mesmo som, a mesma hora
+    assert cmd[cmd.index("-i") + 1].endswith(".ts")
+
+
+def test_audio_de_bloco_sem_som_da_404(servidor, monkeypatch):
+    import subprocess
+
+    from lupa_recorder.http import audio
+
+    monkeypatch.setattr(audio, "localizar", lambda nome: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(audio.subprocess, "run", lambda cmd, **_: subprocess.CompletedProcess(
+        cmd, 1, stdout=b"", stderr=b"Stream map '0:a:0' matches no streams."))
+    status, _, corpo = _req(servidor, "GET", _audio_url(servidor))
+    assert status == 404 and "sem faixa de áudio" in json.loads(corpo)["error"]
+
+
+def test_audio_exige_token_e_bloco_que_existe(servidor):
+    url = _audio_url(servidor)
+    assert _req(servidor, "GET", url.split("?")[0])[0] == 401
+    assert _req(servidor, "GET", f"/v1/audio/radio-x/{HOJE}/235959.mka?{_q('radio-x', HOJE)}")[0] == 404
+    # a chave longa é do leitor do legado: no gravador, não existe
+    assert _req(servidor, "GET", f"/v1/audio/radio-x/{HOJE}/20200101120000.mka?{_q('radio-x', HOJE)}")[0] == 404
+
+
+def test_extrair_audio_sem_ffmpeg_e_com_erro(tmp_path, monkeypatch):
+    import subprocess
+
+    from lupa_recorder.http import audio
+
+    monkeypatch.setattr(audio, "localizar", lambda nome: None)
+    assert audio.extrair_audio(tmp_path / "x.ts") == (b"", "ffmpeg não encontrado")
+    monkeypatch.setattr(audio, "localizar", lambda nome: "ffmpeg")
+
+    def demora(cmd, **_):
+        raise subprocess.TimeoutExpired(cmd, 60)
+
+    assert audio.extrair_audio(tmp_path / "x.ts", rodar=demora)[1].startswith("ffmpeg passou")
+    falha = audio.extrair_audio(tmp_path / "x.ts", rodar=lambda cmd, **_: subprocess.CompletedProcess(
+        cmd, 1, stdout=b"", stderr=b"x.ts: Invalid data found when processing input"))
+    assert falha == (b"", "x.ts: Invalid data found when processing input")
