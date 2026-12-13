@@ -245,6 +245,13 @@ class HandlerLeitor(_HandlerHttp):
         m3u8 = montar_playlist(entradas, dia_corrente=dia_corrente, segment_seconds=fonte.segment_seconds)
         self._corpo(m3u8.encode(), "application/vnd.apple.mpegurl")
 
+    def _arquivo_do_bloco(self, slug: str, data_iso: str, chave: str) -> Path | None:
+        """Rota de áudio (`/v1/audio/...`): o MP4/MP3 do legado daquele bloco."""
+        if len(chave) != 14 or self.ctx.fonte(slug) is None:
+            return None
+        seg = next((s for s in self._segmentos(slug, data_iso) if chave_do_bloco(s.started_at) == chave), None)
+        return Path(seg.path) if seg is not None and Path(seg.path).is_file() else None
+
     def _rota_fatia(self, slug: str, data_iso: str, hhmmss: str, ms: int) -> None:
         seg = next((s for s in self._segmentos(slug, data_iso) if chave_do_bloco(s.started_at) == hhmmss), None)
         if seg is None or not Path(seg.path).is_file():

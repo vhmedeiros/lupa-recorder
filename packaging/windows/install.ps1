@@ -12,7 +12,8 @@
 #   1. baixa o uv, o ffmpeg e o WinSW em VERSAO FIXA, conferindo o SHA-256;
 #   2. instala o Python 3.11.18 (pelo uv) e o lupa-leitor em releases\<versao> e aponta "current";
 #   3. cria leitor.toml (com um segredo novo) e canais.yaml, se ainda nao existirem;
-#   4. registra o servico do Windows "Lupa Leitor" (id LupaLeitor), que reinicia sozinho se cair;
+#   4. registra o servico do Windows "Lupa Leitor" (id LupaLeitor), que reinicia sozinho se cair
+#      (recuperacao do Windows + tarefa "Lupa Leitor - vigia" a cada 5 min + partida atrasada no boot);
 #   5. libera a porta 8383 no firewall SO para a faixa da Tailscale (100.64.0.0/10).
 
 param([string]$Raiz = 'C:\lupa-leitor')
@@ -28,6 +29,7 @@ $FFMPEG_SHA = '04861d3339c5ebe38b56c19a15cf2c0cc97f5de4fa8910e4d47e5e6404e4a2d4'
 $WINSW_URL  = 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe'
 $WINSW_SHA  = '05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da'
 $SERVICO    = 'LupaLeitor'
+$VIGIA      = 'Lupa Leitor - vigia'
 
 function Passo([string]$texto) { Write-Host "`n== $texto ==" -ForegroundColor Cyan }
 
@@ -154,6 +156,8 @@ if (-not (Test-Path $canais)) {
 }
 
 Passo '4. Servico do Windows "Lupa Leitor"'
+# a vigia nao pode religar o servico no meio da atualizacao
+if (Get-ScheduledTask -TaskName $VIGIA -ErrorAction SilentlyContinue) { Disable-ScheduledTask -TaskName $VIGIA | Out-Null }
 $existe = Get-Service -Name $SERVICO -ErrorAction SilentlyContinue
 if ($existe -and $existe.Status -ne 'Stopped') { Stop-Service -Name $SERVICO -Force; Start-Sleep -Seconds 3 }
 $current = Join-Path $Raiz 'current'
@@ -173,6 +177,8 @@ $xml = @"
   <logpath>$Raiz\logs</logpath>
   <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>8</keepFiles></log>
   <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="60 sec"/>
   <resetfailure>1 hour</resetfailure>
   <stoptimeout>30 sec</stoptimeout>
   <startmode>Automatic</startmode>
@@ -180,6 +186,26 @@ $xml = @"
 "@
 [IO.File]::WriteAllText((Join-Path $winswDir "$SERVICO.xml"), $xml, (New-Object Text.UTF8Encoding $false))
 if (-not $existe) { Rodar $winsw @('install') }
+# Reiniciar sozinho (0.1.16). O WinSW so pede a recuperacao do Windows quando o leitor sai com erro; saida
+# "limpa" fora de uma parada pedida deixava o servico parado. Por isso:
+#  - failureflag 1: a recuperacao vale tambem quando o servico para com codigo de erro (nao so na queda);
+#  - partida atrasada: no boot, sobe depois da rede e da Tailscale;
+#  - tarefa "vigia" (SYSTEM, a cada 5 min e no boot): servico Automatico e parado -> Start-Service.
+#    Para deixar o leitor parado de proposito: Set-Service LupaLeitor -StartupType Manual (ou Disabled).
+Rodar 'sc.exe' @('failureflag', $SERVICO, '1')
+Rodar 'sc.exe' @('config', $SERVICO, 'start=', 'delayed-auto')
+$acao = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ("-NoProfile -WindowStyle Hidden -Command " +
+    "`"`$s = Get-Service $SERVICO -ErrorAction SilentlyContinue; " +
+    "if (`$s -and `$s.Status -eq 'Stopped' -and `$s.StartType -eq 'Automatic') { Start-Service $SERVICO }`"")
+$gatilhos = @(
+    (New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5)),
+    (New-ScheduledTaskTrigger -AtStartup)
+)
+$gatilhos[1].Delay = 'PT3M'
+$quem = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+Register-ScheduledTask -TaskName $VIGIA -Action $acao -Trigger $gatilhos -Principal $quem -Force `
+    -Description 'Religa o servico LupaLeitor se ele estiver parado (instalado pelo lupa-leitor).' | Out-Null
+Enable-ScheduledTask -TaskName $VIGIA | Out-Null
 Start-Service -Name $SERVICO
 Write-Host "  servico ${SERVICO}: $((Get-Service -Name $SERVICO).Status)"
 
@@ -199,6 +225,11 @@ if (-not (Test-Path $tailscale)) {
     Write-Host '  (sem ela o Estudio nao consegue tocar o video desta maquina).' -ForegroundColor Yellow
 } else {
     Write-Host "  IP na Tailscale: $(& $tailscale ip -4)"
+    # Sem o modo "unattended", a Tailscale para Windows so conecta com alguem logado: depois de um
+    # reinicio sem login, a maquina some da rede (o leitor roda, mas o Estudio e a transcricao nao chegam).
+    & $tailscale set --unattended=true 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { Write-Host '  Tailscale: conecta mesmo sem ninguem logado (unattended)' }
+    else { Write-Host '  ATENCAO: nao consegui ligar o modo unattended da Tailscale. Rode: tailscale up --unattended' -ForegroundColor Yellow }
 }
 if ($segredoNovo) {
     Write-Host "`n  Segredo do video (cole na Lupa, no cadastro deste gravador):" -ForegroundColor Green

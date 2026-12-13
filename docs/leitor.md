@@ -72,7 +72,8 @@ algumas TVs do legado. TV sai em MP4 com capa, rádio em MP3.
    - baixa **uv 0.13.10**, **ffmpeg 7.1.1** e **WinSW 2.12.0** em versão fixa, conferindo o SHA-256;
    - instala o Python 3.11.18 e o lupa-leitor em `C:\lupa-leitor\releases\<versão>`;
    - cria `leitor.toml` (com um segredo novo, mostrado no fim) e `canais.yaml`;
-   - registra o serviço **LupaLeitor**, que reinicia sozinho se cair;
+   - registra o serviço **LupaLeitor**, que reinicia sozinho se cair (ver "Reiniciar sozinho" abaixo);
+   - liga o modo **unattended** da Tailscale (conecta mesmo sem ninguém logado);
    - libera a porta 8383 no firewall **só** para a Tailscale.
 3. Instale a **Tailscale para Windows** e entre na rede da Lupa.
 4. Na Lupa:
@@ -105,6 +106,28 @@ Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # o
 & C:\lupa-leitor\current\Scripts\lupa-leitor.exe descobrir --config C:\lupa-leitor\leitor.toml
 ```
 
+## Reiniciar sozinho (0.1.16)
+
+O serviço não voltava em dois casos:
+
+- **Saída "limpa" fora de uma parada pedida.** O WinSW só pede ao Windows para reiniciar quando o leitor sai
+  com código de erro; com 0, o serviço fica parado. Agora o leitor sai com erro se parar sem pedido, e o
+  instalador liga o `failureflag` (a recuperação vale também para parada com erro), três tentativas
+  (10 s, 30 s, 60 s) e a partida **atrasada** no boot (depois da rede).
+- **Qualquer outro caso** (inclusive o que ainda não conhecemos): a tarefa agendada **"Lupa Leitor - vigia"**
+  (conta SYSTEM, a cada 5 min e 3 min depois do boot) religa o serviço se ele estiver parado com partida
+  Automática. Para deixar o leitor parado de propósito: `Set-Service LupaLeitor -StartupType Manual`.
+
+A máquina **sumir da Tailscale** depois de reiniciar é outra coisa: sem o modo unattended, a Tailscale para
+Windows só conecta com alguém logado. O instalador liga esse modo (`tailscale set --unattended=true`).
+
+Para descobrir por que ele parou numa máquina (eventos do Windows, log do WinSW, partidas e paradas do
+leitor, estado da Tailscale), sem mudar nada:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\packaging\windows\diagnostico-servico.ps1
+```
+
 ## Limites
 
 - **Rolo de quadros:** um quadro a cada 4 min (o `.jpg` do legado). No zoom "4 min por quadro" cai certo; ao aproximar, o mesmo quadro se repete.
@@ -133,6 +156,7 @@ Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # o
 | 0.1.13 | #38 | Servidor local fecha conexão parada há 60 s (antes, cada navegador que sumia prendia uma thread) |
 | 0.1.14 | #40 | Clipe com quadro de som estragado não falha mais: o corte refaz só o som. Erro de clipe em frase simples; o detalhe técnico fica no log |
 | 0.1.15 | #47 | Nome de canal só sem acento, a mesma regra do gravador |
+| 0.1.16 | — | Rota `/v1/audio/...mka` (só o áudio do MP4/MP3 do legado, para a transcrição ao vivo); reinicia sozinho: sai com erro se parar sem pedido, `failureflag`, 3 tentativas, partida atrasada, tarefa "vigia" e Tailscale unattended; `diagnostico-servico.ps1` |
 
 ## Validação
 
