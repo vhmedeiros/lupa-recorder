@@ -107,7 +107,13 @@ Get-Service LupaLeitor                     # estado do serviço
 Restart-Service LupaLeitor                 # depois de mudar o leitor.toml
 Get-Content C:\lupa-leitor\logs\LupaLeitor.err.log -Tail 50 -Encoding UTF8   # os registros do leitor saem aqui
 & C:\lupa-leitor\current\Scripts\lupa-leitor.exe descobrir --config C:\lupa-leitor\leitor.toml
+sc.exe qfailure LupaLeitor                 # a recuperação: 3 reinícios
+sc.exe qc LupaLeitor                       # partida: AUTO_START (DELAYED)
+Get-ScheduledTask -TaskName "Lupa Leitor - vigia" | Get-ScheduledTaskInfo   # a vigia: última e próxima rodada
+tailscale status                           # a máquina na Tailscale
 ```
+
+Serviço parou ou a máquina sumiu? Rode o `diagnostico-servico.ps1` (seção abaixo) e mande a saída.
 
 ## Reiniciar sozinho (0.1.16)
 
@@ -159,7 +165,7 @@ powershell -ExecutionPolicy Bypass -File .\packaging\windows\diagnostico-servico
 | 0.1.13 | #38 | Servidor local fecha conexão parada há 60 s (antes, cada navegador que sumia prendia uma thread) |
 | 0.1.14 | #40 | Clipe com quadro de som estragado não falha mais: o corte refaz só o som. Erro de clipe em frase simples; o detalhe técnico fica no log |
 | 0.1.15 | #47 | Nome de canal só sem acento, a mesma regra do gravador |
-| 0.1.16 | — | Rota `/v1/audio/...mka` (só o áudio do MP4/MP3 do legado, para a transcrição ao vivo); reinicia sozinho: sai com erro se parar sem pedido, `failureflag`, 3 tentativas, partida atrasada, tarefa "vigia" e Tailscale unattended; `diagnostico-servico.ps1` |
+| 0.1.16 | #53, #54 | Rota `/v1/audio/...mka` (só o áudio do MP4/MP3 do legado, para a transcrição ao vivo); reinicia sozinho: sai com erro se parar sem pedido, `failureflag`, 3 tentativas, partida atrasada, tarefa "vigia" e Tailscale unattended; `diagnostico-servico.ps1`. Instalador (#54): para o serviço sem desistir (90 s, depois encerra o processo) e sem a recuperação religar a versão antiga |
 
 ## Validação
 
