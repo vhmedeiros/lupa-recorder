@@ -48,6 +48,9 @@ Este repositório tem **dois programas**:
 3. Ele marca um trecho e pede um clipe.
 4. Esta máquina corta o trecho e envia o arquivo.
 5. O clipe chega ao cliente pelo portal, por e-mail e por WhatsApp.
+6. A **transcrição ao vivo** ([`lupa-transcricao-aovivo`](https://github.com/vhmedeiros/lupa-transcricao-aovivo), na
+   `transcricao-02`) lê daqui cada bloco que fica pronto, **só o áudio** (rota `/v1/audio`, 0.3.30), e acha as
+   palavras-chave dos clientes. Esta máquina só serve o arquivo: a transcrição não roda aqui.
 
 **Se a Lupa ou a internet cair, a máquina continua ligada.** Sem a Lupa, a gravação segue normal. Sem
 internet, param os canais que vêm dela; a placa HDMI continua.
@@ -362,6 +365,7 @@ Para encurtar os comandos: `LR=/opt/lupa-recorder/current/bin/lupa-recorder`
 | Parar / ligar | `sudo systemctl stop lupa-recorder` / `sudo systemctl start lupa-recorder` |
 | Espaço no disco | `df -h /mnt/acervo` |
 | Espaço por canal | `sudo du -sh /mnt/acervo/lupa-recorder/*` |
+| Testar a rota só de áudio (0.3.30) | ver abaixo |
 
 **Assistir ao vivo no VLC** (link de 24 h; rode na pasta do código):
 
@@ -371,6 +375,19 @@ echo "http://$(tailscale ip -4):8383$(sudo python3 packaging/sign-url.py live <c
 
 Ao ligar, o programa também escreve no log os links de cada canal:
 `sudo journalctl -u lupa-recorder | grep 'ao vivo  ('`
+
+**Testar a rota só de áudio** (na pasta do código; `<hhmmss>` é o início de um bloco do dia, como aparece no `status`):
+
+```bash
+C=<canal>; D=$(date +%F)
+curl -s -o /tmp/bloco.mka -w '%{http_code} %{size_download} bytes\n' \
+  "http://127.0.0.1:8383/v1/audio/$C/$D/<hhmmss>.mka?$(sudo python3 packaging/sign-url.py scope $C $D)"
+rm /tmp/bloco.mka
+```
+
+**Certo:** `200` e poucos MB (um bloco de TV inteiro tem ~40 MB). `404 rota desconhecida` = versão anterior à 0.3.30.
+Na `transcricao-02`, `sudo journalctl -u lupa-aovivo --since "-1 h" | grep -E "rota|áudio do gravador"` sem nada
+quer dizer que todos os gravadores estão mandando só o áudio.
 
 ### O que o `doctor` confere
 
@@ -571,7 +588,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
-| 0.3.30 | Rota `/v1/audio/...mka`: só o áudio do bloco, copiado sem recodificar (a transcrição ao vivo baixava o vídeo inteiro, ~40 MB por bloco de TV) | — |
+| 0.3.30 | Rota `/v1/audio/...mka`: só o áudio do bloco, copiado sem recodificar (a transcrição ao vivo baixava o vídeo inteiro, ~40 MB por bloco de TV). Leitor 0.1.16 no mesmo PR | #53 |
 | 0.3.29 | Relógio "não sincronizado" é falha no `doctor` e "—" no heartbeat (antes, o chrony sem servidor mostrava offset 0 e passava como sincronizado) | #51 |
 | 0.3.28 | `doctor` avisa se o ffmpeg sair da linha 5.1 (Debian 12); `bootstrap.sh` instala o Tailscale 1.104.7 fixo, do repositório oficial | #50 |
 | 0.3.27 | Link renovável (`http_refresh`) é buscado de novo a cada `refresh_interval_seconds`, com reinício planejado como o do YouTube (antes, só quando o canal caía) | #48 |
