@@ -34,6 +34,16 @@ logger = logging.getLogger(__name__)
 ROTA_JPG_LEGADO = re.compile(r"^(\d{4}-\d{2}-\d{2})/legado/(\d{14})\.jpg$")
 ROTA_FATIA = re.compile(r"^/v1/fatia/([a-z0-9-]+)/(\d{4}-\d{2}-\d{2})/(\d{14})/(\d{1,9})\.ts$")
 CACHE_MAX_BYTES = 2 * 1024**3  # teto do cache de pedaços (limpo do mais antigo)
+# 0.1.17: o salto vai 1 ms depois do corte. O corte é o quadro-chave arredondado ao milésimo
+# (indexador), e os do legado têm fração de milésimo (RTSP a 90 kHz: 108,005233 vira 108,005).
+# Arredondado para baixo, o `-ss` caía ANTES do quadro-chave e o ffmpeg voltava para o anterior:
+# o pedaço repetia 1,2 s do anterior (40% dos pedaços da BOV06) e o hls.js, que joga fora o áudio
+# repetido mas não o vídeo, deixava a voz à frente da imagem. 1 ms cobre o arredondamento (0,5 ms) e
+# fica longe do quadro seguinte (33 ms a 30 fps).
+FOLGA_SALTO_S = 0.001
+# 0.1.17: pasta nova para não servir os pedaços com sobreposição gerados antes; os antigos saem
+# primeiro na limpeza (são os mais velhos, e `limpar_cache` olha a pasta inteira)
+VERSAO_CACHE = "v2"
 _trava_cache = threading.Lock()
 # 0.1.11: uma trava por pedaço (64 travas, escolhidas pelo caminho). Dois pedidos do mesmo pedaço:
 # o 2º espera o 1º terminar e usa o arquivo pronto, em vez de gerar de novo.
@@ -114,9 +124,13 @@ def _ts(segundos: float) -> str:
 
 
 def comando_fatia(ffmpeg: str, arquivo: Path, t0: float, dur: float, saida: Path) -> list[str]:
+    """O salto e o relógio deslocado usam o MESMO valor (t0 + folga): o carimbo de cada quadro fica
+    igual em todos os pedaços do bloco, e o pedaço começa no quadro-chave do corte, sem repetir o fim
+    do anterior (ver FOLGA_SALTO_S)."""
+    salto = t0 + FOLGA_SALTO_S
     return [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-            "-ss", f"{t0:.3f}", "-i", str(arquivo), "-t", f"{dur:.3f}", "-map", "0", "-c", "copy",
-            "-output_ts_offset", f"{t0:.3f}", "-f", "mpegts", str(saida)]
+            "-ss", f"{salto:.3f}", "-i", str(arquivo), "-t", f"{dur:.3f}", "-map", "0", "-c", "copy",
+            "-output_ts_offset", f"{salto:.3f}", "-f", "mpegts", str(saida)]
 
 
 def limpar_cache(pasta: Path, teto: int = CACHE_MAX_BYTES, *, agora_ts: float | None = None) -> None:
@@ -260,7 +274,7 @@ class HandlerLeitor(_HandlerHttp):
         pedaco = next(((t0, dur) for t0, dur in cortes_do_segmento(seg.fatias, duracao) if round(t0 * 1000) == ms), None)
         if pedaco is None:
             return self._erro(404, "pedaço desconhecido")
-        alvo = self.pasta_cache / slug / data_iso / hhmmss / f"{ms}.ts"
+        alvo = self.pasta_cache / VERSAO_CACHE / slug / data_iso / hhmmss / f"{ms}.ts"
         erro = gerar_pedaco(Path(seg.path), pedaco[0], pedaco[1], alvo)
         if erro:
             logger.warning("pedaço %s/%s/%s/%s falhou: %s", slug, data_iso, hhmmss, ms, erro)

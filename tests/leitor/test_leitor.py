@@ -127,7 +127,8 @@ def test_cortes_do_segmento_e_playlist_com_url_propria():
 
 def test_comando_do_pedaco_desloca_o_relogio():
     cmd = comando_fatia("ffmpeg", Path("b.mp4"), 120.0, 6.0, Path("o.ts"))
-    assert cmd[cmd.index("-ss") + 1] == "120.000" and cmd[cmd.index("-output_ts_offset") + 1] == "120.000"
+    # 1 ms depois do corte (o quadro-chave arredondado), o mesmo valor no salto e no relógio
+    assert cmd[cmd.index("-ss") + 1] == "120.001" and cmd[cmd.index("-output_ts_offset") + 1] == "120.001"
     assert cmd.index("-ss") < cmd.index("-i") and "-copyts" not in cmd  # -copyts + -t cortava quase tudo (F0)
 
 
