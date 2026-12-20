@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.30**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.31**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.30 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.31 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.16 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -112,7 +112,7 @@ A regra do projeto não é "nunca falhar". É **perceber a falha e voltar sozinh
 | `hls` | Vídeo ou áudio da internet (`.m3u8`) | cópia | Nunca usar `-reconnect*`: trava o ffmpeg |
 | `http` | Rádio da internet | cópia | — |
 | `rtsp` | Câmera ou encoder | cópia | Ainda sem teste com fonte real |
-| `youtube` | Live do YouTube | cópia | Use o link `/@canal/live`; reinicia a cada 3 h |
+| `youtube` | Live do YouTube | cópia | Use o link `/@canal/live`; reinicia a cada 3 h; só grava se estiver ao vivo (0.3.31) |
 | `v4l2` | Placa de captura HDMI | recomprime (x264) | O canal é escolhido no aparelho ligado à placa |
 
 **Cópia** guarda o sinal como veio e quase não usa processador. A placa HDMI entrega vídeo bruto, por
@@ -216,7 +216,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.30 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.31 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -588,6 +588,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.31 | YouTube só ao vivo: o resolvedor pede o `live_status` junto com o link e recusa vídeo gravado, live agendada ou encerrada, com o motivo no erro (antes gravava o vídeo em laço, sem erro). E1 do plano de renovação de link | — |
 | 0.3.30 | Rota `/v1/audio/...mka`: só o áudio do bloco, copiado sem recodificar (a transcrição ao vivo baixava o vídeo inteiro, ~40 MB por bloco de TV). Leitor 0.1.16 no mesmo PR | #53 |
 | 0.3.29 | Relógio "não sincronizado" é falha no `doctor` e "—" no heartbeat (antes, o chrony sem servidor mostrava offset 0 e passava como sincronizado) | #51 |
 | 0.3.28 | `doctor` avisa se o ffmpeg sair da linha 5.1 (Debian 12); `bootstrap.sh` instala o Tailscale 1.104.7 fixo, do repositório oficial | #50 |
