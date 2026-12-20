@@ -93,6 +93,7 @@ def montar_payload(
     estado_config: dict | None = None,
     extras: dict | None = None,
     saude: dict | None = None,
+    links: dict | None = None,
 ) -> dict:
     hoje = hoje or date.today().isoformat()
     fontes = []
@@ -120,6 +121,8 @@ def montar_payload(
                 "config": fonte.model_dump(mode="json", exclude_none=True),
                 # 0.3.8: reinícios, paradas forçadas e último erro (sync/saude.py)
                 **({"problemas": saude["fontes"].get(fonte.slug)} if saude else {}),
+                # 0.3.32: situação do link renovável (renovado em, próxima, falhas), sem o link
+                **({"link": links[fonte.slug]} if links and fonte.slug in links else {}),
             }
         )
     paths = cfg.agent.paths
@@ -165,6 +168,7 @@ async def executar_loop(
     estado_config: Callable[[], dict] | None = None,
     extras: Callable[[], dict] | None = None,
     saude=None,
+    links: Callable[[], dict] | None = None,
 ) -> None:
     """`saude`: um `ColetorDeSaude` (só o gravador passa; o leitor não)."""
     lupa = cfg.agent.lupa
@@ -187,6 +191,7 @@ async def executar_loop(
                 cfg, conn, estados(), versao_ffmpeg=versao_ffmpeg, offset_ms=offset,
                 estado_config=estado_config() if estado_config else None,
                 extras=extras() if extras else None, saude=dados_saude,
+                links=links() if links else None,
             )
             await asyncio.to_thread(enviar_fn, lupa.url, lupa.recorder_key, payload)
             if falhas_seguidas:

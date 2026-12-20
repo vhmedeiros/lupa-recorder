@@ -21,6 +21,7 @@ import logging
 import signal
 import sqlite3
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -51,6 +52,7 @@ from lupa_recorder.config import SourceConfig, SourceKind, UrlResolver
 from lupa_recorder.ferramentas import localizar
 from lupa_recorder.resolve import criar_resolver
 from lupa_recorder.resolve.base import ResolvedInput, ResolveError, Resolver
+from lupa_recorder.resolve.teste_link import testar_link
 from lupa_recorder.sync.saude import sem_links
 from lupa_recorder.thumbs.extract import extrair_miniaturas_do_segmento
 from lupa_recorder.thumbs.manager import pasta_thumbs_do_dia
@@ -66,6 +68,12 @@ SIGTERM_GRACE_S = 5.0  # achado de campo (Bloomberg): SIGTERM sozinho não basta
 SEGUNDO_PEDIDO_GRACE_S = 3.0
 YOUTUBE_RESTART_INTERVAL_S = 3 * 3600  # ajuste 2026-08-28 — metade da janela medida (~6h)
 TEMPO_SAUDAVEL_PRA_RESETAR_BACKOFF_S = 300.0
+# Troca segura do link (0.3.32, E3 do plano de renovação de link). No reinício planejado, o link
+# novo é buscado e testado com o ffmpeg antigo ainda gravando; só se der certo o ffmpeg é trocado.
+# Se falhar, o antigo segue e a busca é refeita depois destas esperas (a última se repete).
+ESPERAS_RENOVACAO_S = (60.0, 120.0, 300.0, 600.0)
+# Busca + teste juntos: o yt-dlp leva até 2 × 30 s, o teste até 15 s por link.
+PRAZO_RENOVACAO_S = 150.0
 # Defeitos no conteúdo (0.3.9): no máximo 2 análises ao mesmo tempo na máquina toda. Os 26 canais
 # fecham blocos em horários próximos; sem o limite, ocupariam as threads que medem a duração e as
 # fatias dos blocos novos.
@@ -99,6 +107,39 @@ class MotivoParada(enum.StrEnum):
 
 class SupervisorError(Exception):
     """Erro não recuperável (bug de programação, não falha de rede) — propaga de verdade."""
+
+
+def _iso(instante: float | None) -> str | None:
+    return datetime.fromtimestamp(instante).astimezone().isoformat(timespec="seconds") if instante else None
+
+
+@dataclass
+class SituacaoLink:
+    """Como anda o link de um canal renovável (0.3.32), para o heartbeat. **Nunca** o link."""
+
+    resolvedor: str
+    renovado_em: float | None = None
+    proxima_renovacao: float | None = None
+    falhas_seguidas: int = 0
+    ultimo_erro: str | None = None
+    ultimo_erro_em: float | None = None
+
+    def deu_certo(self, agora: float) -> None:
+        self.renovado_em, self.falhas_seguidas = agora, 0
+
+    def falhou(self, agora: float, erro: str) -> None:
+        self.falhas_seguidas += 1
+        self.ultimo_erro, self.ultimo_erro_em = sem_links(erro)[:300], agora
+
+    def para_heartbeat(self) -> dict:
+        return {
+            "resolvedor": self.resolvedor,
+            "renovado_em": _iso(self.renovado_em),
+            "proxima_renovacao": _iso(self.proxima_renovacao),
+            "falhas_seguidas": self.falhas_seguidas,
+            "ultimo_erro": self.ultimo_erro,
+            "ultimo_erro_em": _iso(self.ultimo_erro_em),
+        }
 
 
 # ── abstração de processo, pra dar pra testar sem ffmpeg de verdade ────────────
@@ -154,6 +195,7 @@ class SourceSupervisor:
         system_root: Path | None = None,
         live_root: Path | None = None,
         extrator_thumbnails=extrair_miniaturas_do_segmento,
+        testador: Callable[[ResolvedInput, SourceConfig], None] = testar_link,
         sleep=asyncio.sleep,
         agora=time.time,
     ) -> None:
@@ -178,6 +220,7 @@ class SourceSupervisor:
         # arquivo de 4 min, sem `tee`.
         self.live_root = live_root
         self._extrator_thumbnails = extrator_thumbnails
+        self._testador = testador
         self._sleep = sleep
         self._agora = agora
 
@@ -185,10 +228,21 @@ class SourceSupervisor:
         self.tentativas = 0
         # Último aviso do ffmpeg (0.3.9), sem link: `{"em": iso, "texto": ...}`. Vai no heartbeat.
         self.ultimo_aviso: dict | None = None
+        # Link renovável (YouTube, http_refresh): situação para o heartbeat e o link já testado
+        # que o próximo ciclo usa (troca segura, 0.3.32). Link fixo e placa: sem situação.
+        self.situacao_link: SituacaoLink | None = (
+            SituacaoLink(resolvedor=str(source.url_resolver)) if self._renovavel else None
+        )
+        self._proximo_resolvido: ResolvedInput | None = None
+        self._renovacao_em_curso: asyncio.Future | None = None
         # tarefas de background (extração de thumbnail) — precisa de referência forte, senão
         # o asyncio pode coletar a tarefa no meio antes dela rodar (pegadinha documentada:
         # "save a reference to the result of create_task/ensure_future").
         self._tarefas_background: set[asyncio.Future] = set()
+
+    @property
+    def _renovavel(self) -> bool:
+        return self.source.url_resolver in (UrlResolver.yt_dlp, UrlResolver.http_refresh)
 
     def _offset_restart_planejado_s(self) -> int:
         # "deslocado por fonte" (plano §7.4) — não faz todo mundo reiniciar junto.
@@ -213,7 +267,10 @@ class SourceSupervisor:
                 # resolve, placa desconectada): uma linha de log, sem traceback — achado de
                 # campo 01/12/2026, a TV Assembleia fora de sessão enchia o journal com um
                 # traceback inteiro a cada tentativa. Segue o mesmo backoff de qualquer queda.
-                self._evento("fonte_indisponivel", str(exc).strip().splitlines()[-1][:500])
+                texto = sem_links(str(exc).strip().splitlines()[-1])[:500] if str(exc).strip() else type(exc).__name__
+                if self.situacao_link is not None:
+                    self.situacao_link.falhou(self._agora(), texto)
+                self._evento("fonte_indisponivel", texto)
                 resultado = ResultadoCiclo(
                     motivo=MotivoParada.processo_morreu, tentativas_desde_ultimo_sucesso=self.tentativas
                 )
@@ -255,7 +312,12 @@ class SourceSupervisor:
     async def _ciclo(self, stop_event: asyncio.Event) -> ResultadoCiclo:
         self.estado = EstadoSupervisor.resolvendo
         await self.strategy.preflight()
-        resolved = await self.resolver.resolve(self.source)
+        # troca segura (0.3.32): o reinício planejado já deixou o link novo buscado e testado
+        resolved, self._proximo_resolvido = self._proximo_resolvido, None
+        if resolved is None:
+            resolved = await self.resolver.resolve(self.source)
+            if self.situacao_link is not None:
+                self.situacao_link.deu_certo(self._agora())
 
         garantir_pastas_do_dia(self.data_root, self.source.slug)
         self._preparar_ao_vivo()
@@ -386,6 +448,37 @@ class SourceSupervisor:
             # no meio da gravação, o canal caía primeiro e só depois renovava.
             restart_planejado_em = inicio + self.source.refresh_interval_seconds + self._offset_restart_planejado_s()
 
+        if self.situacao_link is not None:
+            self.situacao_link.proxima_renovacao = restart_planejado_em
+        try:
+            return await self._vigiar(processo, inicio, stop_event, restart_planejado_em, ultimo_progresso)
+        finally:
+            renovacao = self._renovacao_em_curso
+            self._renovacao_em_curso = None
+            if renovacao is not None and not renovacao.done():
+                renovacao.cancel()
+
+    async def _buscar_e_testar(self) -> ResolvedInput:
+        """O link novo, já testado. Roda em segundo plano, com o ffmpeg antigo gravando."""
+
+        async def buscar() -> ResolvedInput:
+            novo = await self.resolver.resolve(self.source)
+            await asyncio.to_thread(self._testador, novo, self.source)
+            return novo
+
+        try:
+            return await asyncio.wait_for(buscar(), timeout=PRAZO_RENOVACAO_S)
+        except TimeoutError as exc:
+            raise ResolveError(f"a busca do link novo passou de {PRAZO_RENOVACAO_S:.0f} s") from exc
+
+    async def _vigiar(
+        self,
+        processo: ProcessoAsync,
+        inicio: float,
+        stop_event: asyncio.Event,
+        restart_planejado_em: float | None,
+        ultimo_progresso: float,
+    ) -> MotivoParada:
         while True:
             if stop_event.is_set():
                 await self._matar(processo)
@@ -416,9 +509,31 @@ class SourceSupervisor:
                 await self._matar(processo)
                 return MotivoParada.travado
 
-            if restart_planejado_em is not None and agora >= restart_planejado_em:
-                await self._matar(processo)
-                return MotivoParada.reinicio_planejado
+            if restart_planejado_em is not None and agora >= restart_planejado_em and self._renovacao_em_curso is None:
+                self._renovacao_em_curso = asyncio.ensure_future(self._buscar_e_testar())
+            renovacao = self._renovacao_em_curso
+            if renovacao is not None and renovacao.done():
+                self._renovacao_em_curso = None
+                erro = renovacao.exception()
+                if erro is None:
+                    # link novo pronto e respondendo: agora sim troca o ffmpeg
+                    self._proximo_resolvido = renovacao.result()
+                    if self.situacao_link is not None:
+                        self.situacao_link.deu_certo(agora)
+                    await self._matar(processo)
+                    return MotivoParada.reinicio_planejado
+                # sem o link: o erro do resolvedor ou do teste pode trazer o token (0.3.20: nunca no log)
+                texto = sem_links(str(erro).strip().splitlines()[-1])[:300] if str(erro).strip() else type(erro).__name__
+                falhas = self.situacao_link.falhas_seguidas + 1 if self.situacao_link is not None else 1
+                espera = ESPERAS_RENOVACAO_S[min(falhas, len(ESPERAS_RENOVACAO_S)) - 1]
+                restart_planejado_em = agora + espera
+                if self.situacao_link is not None:
+                    self.situacao_link.falhou(agora, texto)
+                    self.situacao_link.proxima_renovacao = restart_planejado_em
+                self._evento(
+                    "renovacao_falhou",
+                    f"link novo não ficou pronto ({texto}); segue com o atual, tenta de novo em {espera:.0f}s",
+                )
 
             if agora - inicio > TEMPO_SAUDAVEL_PRA_RESETAR_BACKOFF_S:
                 self.tentativas = 0

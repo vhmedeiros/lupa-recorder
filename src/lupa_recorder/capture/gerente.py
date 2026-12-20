@@ -87,6 +87,15 @@ class GerenteDeFontes:
         """Último aviso do ffmpeg de cada canal (0.3.9), já sem link."""
         return {slug: a.supervisor.ultimo_aviso for slug, a in self._ativas.items() if a.supervisor.ultimo_aviso}
 
+    def links(self) -> dict[str, dict]:
+        """Situação do link de cada canal renovável (0.3.32): quando renovou, a próxima, falhas.
+        Nunca o link."""
+        return {
+            slug: a.supervisor.situacao_link.para_heartbeat()
+            for slug, a in self._ativas.items()
+            if a.supervisor.situacao_link is not None
+        }
+
     @property
     def fontes(self) -> list[SourceConfig]:
         return [a.fonte for a in self._ativas.values()]

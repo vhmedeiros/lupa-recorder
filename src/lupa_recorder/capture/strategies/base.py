@@ -18,6 +18,34 @@ class StrategyError(Exception):
     """Erro de pré-condição da estratégia (preflight) — mensagem pronta pra log."""
 
 
+def args_cabecalhos(resolved: ResolvedInput) -> list[str]:
+    """Os cabeçalhos do link como opções de entrada do ffmpeg (0.3.32). `User-Agent` e `Referer`
+    têm opção própria; o resto vai junto em `-headers` (uma linha por cabeçalho, `\\r\\n` no fim).
+    O demuxer HLS repassa essas três opções aos pedidos dos pedaços, não só ao da playlist.
+
+    Valor com quebra de linha é recusado: viraria um cabeçalho a mais no pedido."""
+    resto: dict[str, str] = {}
+    agente = referer = None
+    for chave, valor in resolved.headers.items():
+        nome, texto = str(chave).strip(), str(valor).strip()
+        if not nome or any(c in nome for c in "\r\n:") or any(c in texto for c in "\r\n"):
+            raise StrategyError(f"cabeçalho inválido no link resolvido: {nome[:40]!r}")
+        if nome.lower() == "user-agent":
+            agente = texto
+        elif nome.lower() == "referer":
+            referer = texto
+        else:
+            resto[nome] = texto
+    args: list[str] = []
+    if agente:
+        args += ["-user_agent", agente]
+    if referer:
+        args += ["-referer", referer]
+    if resto:
+        args += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in resto.items())]
+    return args
+
+
 class SourceStrategy(ABC):
     def __init__(self, source: SourceConfig) -> None:
         self.source = source
