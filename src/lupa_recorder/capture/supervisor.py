@@ -520,6 +520,9 @@ class SourceSupervisor:
                     self._proximo_resolvido = renovacao.result()
                     if self.situacao_link is not None:
                         self.situacao_link.deu_certo(agora)
+                    # 0.3.33: o sucesso também fica no journal e no catálogo (antes, só a falha
+                    # aparecia, e não dava para conferir se a troca aconteceu). Não conta como problema.
+                    self._evento("link_renovado", "link novo testado; trocando o ffmpeg", nivel=logging.INFO)
                     await self._matar(processo)
                     return MotivoParada.reinicio_planejado
                 # sem o link: o erro do resolvedor ou do teste pode trazer o token (0.3.20: nunca no log)

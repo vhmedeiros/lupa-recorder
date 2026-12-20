@@ -656,6 +656,7 @@ async def test_link_novo_que_falha_mantem_o_ffmpeg_antigo_ate_dar_certo(tmp_path
     assert resultado.motivo == MotivoParada.reinicio_planejado
     assert testador.chamadas == 3
     assert len(processos) == 1 and processos[0].sinais[0] == signal.SIGTERM  # só parou depois do 3º teste
+    assert [e.kind for e in listar_eventos(catalogo, "radio-teste")].count("link_renovado") == 1
     eventos = [e.message for e in listar_eventos(catalogo, "radio-teste") if e.kind == "renovacao_falhou"]
     assert len(eventos) == 2
     assert sorted("60s" in e for e in eventos) == [False, True]  # 1ª falha: 60 s; 2ª: 120 s

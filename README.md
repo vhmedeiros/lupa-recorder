@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.32**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.33**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.32 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.33 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.16 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -216,7 +216,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.32 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.33 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -470,6 +470,7 @@ Todos os números: [`bench.md`](bench.md).
 | Não liga: `nenhuma fonte cadastrada` | `channels.yaml` vazio | cadastrar um canal |
 | Não liga: `data_root ... não existe` | HD não montado | `sudo mount -a`; conferir o `/etc/fstab` |
 | Canal reinicia sem parar | link caiu ou mudou | `probe`; trocar o link |
+| Conferir se o link renovou (0.3.33) | — | `journalctl -u lupa-recorder | grep -E 'link novo testado|renovacao'` |
 | Evento `renovacao_falhou` no journal (0.3.32) | o link novo do YouTube ou do `http_refresh` não respondeu; o canal **segue gravando com o link atual** | Se repetir, `probe` no link do canal; o heartbeat mostra as falhas seguidas e o último erro |
 | TV do YouTube parou | live trocou de endereço, ou yt-dlp velho | usar `/@canal/live`; atualizar |
 | YouTube: "live event will begin" | a live não começou | esperado |
@@ -589,6 +590,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.33 | A troca de link que deu certo também vai para o journal (`link novo testado; trocando o ffmpeg`, evento `link_renovado`); antes só a falha aparecia | — |
 | 0.3.32 | Troca segura do link renovável (YouTube, `http_refresh`): no reinício planejado, o link novo é buscado e **testado com o ffmpeg antigo ainda gravando**; só se responder o ffmpeg troca. Se falhar, o antigo segue e a busca volta em 1, 2, 5 e depois a cada 10 min (evento `renovacao_falhou`). Cabeçalhos do link (`User-Agent`, `Referer`, outros) chegam ao ffmpeg nas origens `hls` e `http`. Situação do link no heartbeat (`link`: renovado em, próxima, falhas, último erro, sem o link). E3 do plano de renovação de link | — |
 | 0.3.31 | YouTube só ao vivo: o resolvedor pede o `live_status` junto com o link e recusa vídeo gravado, live agendada ou encerrada, com o motivo no erro (antes gravava o vídeo em laço, sem erro). E1 do plano de renovação de link | — |
 | 0.3.30 | Rota `/v1/audio/...mka`: só o áudio do bloco, copiado sem recodificar (a transcrição ao vivo baixava o vídeo inteiro, ~40 MB por bloco de TV). Leitor 0.1.16 no mesmo PR | #53 |
