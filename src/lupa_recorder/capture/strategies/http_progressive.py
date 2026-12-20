@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from lupa_recorder.capture.strategies.base import SourceStrategy
+from lupa_recorder.capture.strategies.base import SourceStrategy, args_cabecalhos
 from lupa_recorder.resolve.base import ResolvedInput
 
 
@@ -21,6 +21,7 @@ class HttpProgressiveStrategy(SourceStrategy):
             "30",
             "-rw_timeout",
             "15000000",
+            *args_cabecalhos(resolved),
             "-i",
             resolved.urls[0],
         ]

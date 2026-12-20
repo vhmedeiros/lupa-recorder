@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from lupa_recorder.capture.strategies.base import SourceStrategy
+from lupa_recorder.capture.strategies.base import SourceStrategy, args_cabecalhos
 from lupa_recorder.resolve.base import ResolvedInput
 
 
@@ -11,4 +11,4 @@ class HlsStrategy(SourceStrategy):
     variante com os segmentos de verdade. Plano §7.3."""
 
     def build_input(self, resolved: ResolvedInput) -> list[str]:
-        return ["-i", resolved.urls[0]]
+        return [*args_cabecalhos(resolved), "-i", resolved.urls[0]]

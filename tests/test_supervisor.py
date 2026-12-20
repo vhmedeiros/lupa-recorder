@@ -112,6 +112,8 @@ def _supervisor(source_overrides=None, data_root=None, **kwargs):
         poll_interval_s=kwargs.pop("poll_interval_s", 2.0),
         sigterm_grace_s=kwargs.pop("sigterm_grace_s", 0.05),  # real, mas curto — não fake
         segundo_pedido_grace_s=kwargs.pop("segundo_pedido_grace_s", 0.05),
+        # o teste do link novo (0.3.32) faria GET de verdade: aqui ele sempre passa
+        testador=kwargs.pop("testador", lambda resolved, source: None),
         **kwargs,
     )
 
@@ -603,3 +605,125 @@ async def test_segundo_pedido_para_sem_forcar(tmp_path):
     await sup._matar(processo)
     assert processo.sinais == [signal.SIGTERM, signal.SIGTERM]
     assert listar_eventos(conn, source_slug="radio-teste") == []  # não conta como parada forçada
+
+
+# ── troca segura do link (0.3.32, E3 do plano de renovação de link) ──
+
+FONTE_RENOVAVEL = {"url_resolver": "http_refresh", "url_refresh_url": "https://api/x", "refresh_interval_seconds": 600}
+
+
+class ReprovaLinks:
+    """Reprova as `falhas` primeiras tentativas (com o link no erro, para ver que ele some)."""
+
+    def __init__(self, falhas: int) -> None:
+        self.falhas = falhas
+        self.chamadas = 0
+
+    def __call__(self, resolved, source) -> None:
+        from lupa_recorder.resolve.base import ResolveError
+
+        self.chamadas += 1
+        if self.chamadas <= self.falhas:
+            raise ResolveError("o link novo respondeu HTTP 403 em https://cdn.exemplo/x.m3u8?token=SEGREDO")
+
+
+def _renovavel(tmp_path, relogio, processos, **kwargs):
+    def fabrica():
+        processos.append(ProcessoFalso())
+        return processos[-1]
+
+    kwargs.setdefault("sleep", relogio.sleep)
+    return _supervisor(
+        source_overrides=FONTE_RENOVAVEL,
+        data_root=tmp_path,
+        launcher=LauncherFalso(fabrica),
+        agora=relogio.agora,
+        watchdog_timeout_s=999999,
+        poll_interval_s=30.0,
+        **kwargs,
+    )
+
+
+async def test_link_novo_que_falha_mantem_o_ffmpeg_antigo_ate_dar_certo(tmp_path):
+    relogio, processos = RelogioFalso(), []
+    resolver = ResolverFalso(urls=["http://fresco"])
+    testador = ReprovaLinks(falhas=2)
+    catalogo = conectar(tmp_path / "c.sqlite3")
+    sup = _renovavel(tmp_path, relogio, processos, resolver=resolver, testador=testador, catalog_conn=catalogo)
+
+    resultado = await sup._ciclo(asyncio.Event())
+
+    assert resultado.motivo == MotivoParada.reinicio_planejado
+    assert testador.chamadas == 3
+    assert len(processos) == 1 and processos[0].sinais[0] == signal.SIGTERM  # só parou depois do 3º teste
+    eventos = [e.message for e in listar_eventos(catalogo, "radio-teste") if e.kind == "renovacao_falhou"]
+    assert len(eventos) == 2
+    assert sorted("60s" in e for e in eventos) == [False, True]  # 1ª falha: 60 s; 2ª: 120 s
+    assert any("tenta de novo em 120s" in e for e in eventos)
+    assert all("SEGREDO" not in e for e in eventos)
+    situacao = sup.situacao_link.para_heartbeat()
+    assert situacao["falhas_seguidas"] == 0 and situacao["renovado_em"]
+    assert "SEGREDO" not in (situacao["ultimo_erro"] or "")
+
+
+async def test_proximo_ciclo_usa_o_link_ja_testado_sem_buscar_de_novo(tmp_path):
+    relogio, processos = RelogioFalso(), []
+    resolver = ResolverFalso(urls=["http://fresco"])
+    sup = _renovavel(tmp_path, relogio, processos, resolver=resolver)
+
+    await sup._ciclo(asyncio.Event())
+    assert resolver.chamadas == 2  # partida + renovação
+    stop = asyncio.Event()
+    stop.set()
+    await sup._ciclo(stop)
+    assert resolver.chamadas == 2  # o 2º ffmpeg subiu com o link da renovação
+    assert sup.launcher.comandos[1][sup.launcher.comandos[1].index("-i") + 1] == "http://fresco"
+
+
+async def test_ffmpeg_que_cai_durante_a_renovacao_nao_aproveita_link_pela_metade(tmp_path):
+    relogio, processos = RelogioFalso(), []
+
+    class ResolverLento(ResolverFalso):
+        async def resolve(self, source):
+            self.chamadas += 1
+            if self.chamadas > 1:  # a renovação fica pendurada
+                processos[0].returncode = 1  # e o ffmpeg cai nesse meio-tempo
+                await asyncio.sleep(3600)
+            return ResolvedInput(urls=self.urls)
+
+    sup = _renovavel(tmp_path, relogio, processos, resolver=ResolverLento())
+    resultado = await sup._ciclo(asyncio.Event())
+
+    assert resultado.motivo == MotivoParada.processo_morreu
+    assert sup._proximo_resolvido is None and sup._renovacao_em_curso is None
+
+
+async def test_link_fixo_nao_tem_situacao_nem_teste(tmp_path):
+    relogio = RelogioFalso()
+    testador = ReprovaLinks(falhas=99)
+    sup = _supervisor(data_root=tmp_path, launcher=LauncherFalso(lambda: ProcessoFalso()), agora=relogio.agora,
+                      sleep=relogio.sleep, testador=testador)
+    stop = asyncio.Event()
+    stop.set()
+    await sup._ciclo(stop)
+    assert sup.situacao_link is None and testador.chamadas == 0
+
+
+async def test_falha_na_partida_conta_na_situacao_do_link(tmp_path):
+    from lupa_recorder.resolve.base import ResolveError
+
+    class ResolverQueFalha(ResolverFalso):
+        async def resolve(self, source):
+            raise ResolveError("https://api/x?chave=SEGREDO não respondeu")
+
+    relogio, stop = RelogioFalso(), asyncio.Event()
+
+    async def sleep_que_para(segundos):
+        stop.set()
+        await asyncio.sleep(0)
+
+    sup = _renovavel(tmp_path, relogio, [], resolver=ResolverQueFalha(), sleep=sleep_que_para)
+    await sup.run_forever(stop)
+    situacao = sup.situacao_link.para_heartbeat()
+    assert situacao["falhas_seguidas"] == 1 and situacao["renovado_em"] is None
+    assert "SEGREDO" not in situacao["ultimo_erro"]

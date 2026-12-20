@@ -118,3 +118,12 @@ def test_payload_leva_a_saude_e_os_problemas_de_cada_canal(ambiente):
 
     sem = heartbeat.montar_payload(cfg, None, {})
     assert "saude" not in sem and "problemas" not in sem["fontes"][0]
+
+
+def test_payload_leva_a_situacao_do_link_so_de_quem_tem(ambiente):
+    cfg, _, _ = ambiente
+    situacao = {"resolvedor": "yt_dlp", "renovado_em": "2026-12-20T10:00:00-03:00", "falhas_seguidas": 0}
+    p = heartbeat.montar_payload(cfg, None, {}, links={"tv-y": situacao})
+    fontes = {f["slug"]: f for f in p["fontes"]}
+    assert fontes["tv-y"]["link"] == situacao
+    assert "link" not in fontes["radio-x"]

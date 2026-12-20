@@ -116,3 +116,38 @@ async def test_preflight_e_teardown_sao_no_op_por_padrao():
     estrategia = HlsStrategy(SourceConfig(**FONTE_TV_HLS))
     await estrategia.preflight()
     await estrategia.teardown()
+
+
+# ── cabeçalhos do link até o ffmpeg (0.3.32, E3 do plano de renovação de link) ──
+
+CABECALHOS = {"User-Agent": "Mozilla/5.0", "Referer": "https://site/", "Origin": "https://site", "Cookie": "a=1"}
+
+
+def test_hls_passa_os_cabecalhos_antes_do_i():
+    cmd = HlsStrategy(SourceConfig(**FONTE_TV_HLS)).build_input(
+        ResolvedInput(urls=["https://x.com/live.m3u8"], headers=CABECALHOS)
+    )
+    assert cmd == [
+        "-user_agent", "Mozilla/5.0",
+        "-referer", "https://site/",
+        "-headers", "Origin: https://site\r\nCookie: a=1\r\n",
+        "-i", "https://x.com/live.m3u8",
+    ]
+    assert "-reconnect" not in cmd
+
+
+def test_http_passa_os_cabecalhos_e_mantem_o_reconnect():
+    cmd = HttpProgressiveStrategy(SourceConfig(**FONTE_RADIO_HTTP)).build_input(
+        ResolvedInput(urls=["http://exemplo.com/stream"], headers={"referer": "https://radio/"})
+    )
+    assert "-reconnect" in cmd
+    assert cmd[-4:] == ["-referer", "https://radio/", "-i", "http://exemplo.com/stream"]
+
+
+@pytest.mark.parametrize(
+    "cabecalhos",
+    [{"X-A": "1\r\nX-Injetado: 2"}, {"X-A\nB": "1"}, {"Com:Dois-Pontos": "1"}, {"": "1"}],
+)
+def test_cabecalho_com_quebra_de_linha_e_recusado(cabecalhos):
+    with pytest.raises(StrategyError, match="cabeçalho inválido"):
+        HlsStrategy(SourceConfig(**FONTE_TV_HLS)).build_input(ResolvedInput(urls=["https://x"], headers=cabecalhos))

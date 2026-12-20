@@ -22,10 +22,15 @@ class ResolveError(Exception):
 class ResolvedInput:
     """Uma ou mais URLs prontas pra virar `-i` do ffmpeg (mais de uma só no caso do
     YouTube: vídeo e áudio vêm separados — achado de campo da Fase 0).
+
+    `headers` (0.3.32, E3 do plano de renovação de link): cabeçalhos HTTP que o site exige junto
+    com o link (`User-Agent`, `Referer`, `Origin`, `Cookie`…). As estratégias `hls` e `http` os
+    passam ao ffmpeg; o teste do link novo também os usa. Nunca vão para log.
     """
 
     urls: list[str]
     resolvido_em: float = field(default_factory=time.monotonic)
+    headers: dict[str, str] = field(default_factory=dict)
 
 
 class Resolver(Protocol):

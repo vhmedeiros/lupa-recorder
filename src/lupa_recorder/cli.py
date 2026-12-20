@@ -403,6 +403,7 @@ async def _supervisionar_todas_as_fontes(cfg: Config, caminho_channels: Path) ->
                 saude=ColetorDeSaude(
                     data_root, system_root, system_root / NOME_ARQUIVO_CATALOGO, avisos=gerente.avisos
                 ),
+                links=gerente.links,
             )
         )
         tarefas.append(
