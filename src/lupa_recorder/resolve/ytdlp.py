@@ -13,6 +13,12 @@ Achados de campo de 01/12/2026:
   stderr de cada resolução.
 - Cadastre a fonte pela URL fixa da live do canal (`https://www.youtube.com/@canal/live`), não
   por `watch?v=<id>` — o ID muda quando a transmissão reinicia e a fonte morre em silêncio.
+
+Só ao vivo (20/12/2026, E1 do plano `renovacao-de-link.md` da Lupa): cada chamada pede também o
+`live_status` (`-O live_status -O url`, no lugar do `-g`) e recusa o que não for `is_live`. Antes,
+um link que apontasse para vídeo gravado, live agendada ou live encerrada gravava esse vídeo em
+laço, sem erro. O `--match-filter` não serve: o yt-dlp só não devolve nada, com código 0 e sem
+dizer por quê.
 """
 
 from __future__ import annotations
@@ -37,30 +43,46 @@ def comando_base_ytdlp(*, achar: Callable[[str], str | None] = localizar) -> lis
     return cmd
 
 
-def resolve_youtube_urls_sync(url: str, quality_profile: str = "480p") -> tuple[str, str]:
-    base = comando_base_ytdlp()
-    altura = quality_profile.rstrip("p") or "480"
+# o que cada `live_status` do yt-dlp quer dizer, para o erro que a Lupa mostra
+MOTIVO_NAO_AO_VIVO = {
+    "not_live": "é um vídeo gravado, não uma transmissão ao vivo",
+    "is_upcoming": "a transmissão está agendada e ainda não começou",
+    "was_live": "a transmissão já acabou",
+    "post_live": "a transmissão acabou há pouco",
+}
+
+
+def _resolver_formato(base: list[str], url: str, formato: str, *, rodar=subprocess.run) -> str:
+    """Uma URL (vídeo ou áudio) da live, só se ela estiver ao vivo agora."""
     try:
-        video = subprocess.run(
-            [*base, "-g", "-f", f"bestvideo[height<={altura}]", url],
+        saida = rodar(
+            [*base, "-f", formato, "-O", "live_status", "-O", "url", url],
             capture_output=True,
             text=True,
             timeout=30,
             check=True,
-        ).stdout.strip()
-        audio = subprocess.run(
-            [*base, "-g", "-f", "bestaudio", url],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=True,
-        ).stdout.strip()
+        ).stdout
     except subprocess.CalledProcessError as exc:
         raise ResolveError(f"yt-dlp falhou ao resolver {url}: {exc.stderr}") from exc
     except subprocess.TimeoutExpired as exc:
         raise ResolveError(f"yt-dlp demorou demais resolvendo {url}: {exc}") from exc
-    if not video or not audio:
+    linhas = [linha.strip() for linha in saida.splitlines() if linha.strip()]
+    if len(linhas) < 2:
         raise ResolveError(f"yt-dlp não devolveu URL de vídeo/áudio pra {url} (live fora do ar?).")
+    situacao, link = linhas[0], linhas[1]
+    if situacao != "is_live":
+        motivo = MOTIVO_NAO_AO_VIVO.get(situacao, f"situação {situacao!r}")
+        raise ResolveError(f"{url} não está ao vivo agora: {motivo}. Use o link /@canal/live.")
+    return link
+
+
+def resolve_youtube_urls_sync(
+    url: str, quality_profile: str = "480p", *, rodar=subprocess.run
+) -> tuple[str, str]:
+    base = comando_base_ytdlp()
+    altura = quality_profile.rstrip("p") or "480"
+    video = _resolver_formato(base, url, f"bestvideo[height<={altura}]", rodar=rodar)
+    audio = _resolver_formato(base, url, "bestaudio", rodar=rodar)
     return video, audio
 
 
