@@ -22,7 +22,7 @@ from datetime import date
 from enum import StrEnum
 from pathlib import Path
 
-from lupa_recorder.config import Config, Protocol
+from lupa_recorder.config import Config, Protocol, UrlResolver
 from lupa_recorder.ferramentas import localizar
 
 OFFSET_RELOGIO_MAX_S = 2.0  # plano §1.8 / §19 gap 2: acima disso, captura não deve começar
@@ -156,6 +156,44 @@ def checar_ferramentas(
     else:
         out.append(Checagem("deno", Status.aviso, "ausente — só bloqueia fontes protocol=youtube"))
     return out
+
+
+def _abrir_chromium(abrir_de_verdade: bool) -> str:
+    """Caminho (e versão, se abrir) do Chromium da release. Erro vira exceção com a 1ª linha."""
+    import os
+
+    from lupa_recorder.resolve.navegador import ARGS_CHROMIUM, PASTA_NAVEGADOR
+
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(PASTA_NAVEGADOR))
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        caminho = p.chromium.executable_path
+        if not Path(caminho).exists():
+            raise FileNotFoundError(f"Chromium ausente em {caminho}")
+        if not abrir_de_verdade:
+            return caminho
+        navegador = p.chromium.launch(headless=True, args=ARGS_CHROMIUM)
+        try:
+            return f"Chromium {navegador.version}"
+        finally:
+            navegador.close()
+
+
+def checar_navegador(cfg: Config | None, *, abrir: Callable[[bool], str] = _abrir_chromium) -> Checagem:
+    """0.3.34 (E4): o Chromium do `url_resolver=navegador`. Com canal usando, abre de verdade (pega
+    biblioteca do sistema faltando e trava do serviço) e a falta é falha; sem canal, só confere."""
+    canais = sum(s.url_resolver == UrlResolver.navegador for s in cfg.channels.sources) if cfg is not None else 0
+    try:
+        detalhe = abrir(bool(canais))
+    except Exception as exc:  # noqa: BLE001
+        primeira = (str(exc).strip().splitlines() or [type(exc).__name__])[0][:200]
+        if canais:
+            return Checagem("navegador", Status.falha, f"{canais} canal(is) url_resolver=navegador e o Chromium não "
+                            f"abre: {primeira} — reinstale a release")
+        return Checagem("navegador", Status.aviso, f"Chromium indisponível ({primeira}) — só bloqueia canais "
+                        "url_resolver=navegador")
+    return Checagem("navegador", Status.ok, detalhe)
 
 
 def _parsear_offset_chrony(saida: str) -> float | None:
@@ -378,6 +416,7 @@ def rodar_todas(
 ) -> list[Checagem]:
     out: list[Checagem] = []
     out.extend(checar_ferramentas(cfg))
+    out.append(checar_navegador(cfg))
     out.append(checar_relogio())
     out.extend(checar_config(cfg, erro_carga_config))
     out.extend(checar_placas_captura(cfg))

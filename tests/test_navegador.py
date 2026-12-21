@@ -1,0 +1,162 @@
+"""Resolvedor navegador (0.3.34, E4) com Chromium de verdade contra páginas locais (sem site real).
+
+Sem o Chromium, os testes pulam; no CI (`LUPA_TESTE_NAVEGADOR=obrigatorio`) falham. Para rodar aqui:
+`uv run playwright install --only-shell chromium` (e as bibliotecas do sistema, `--with-deps`).
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+from functools import cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from lupa_recorder.config import SourceConfig
+from lupa_recorder.resolve.base import ResolvedInput, ResolveError
+from lupa_recorder.resolve.navegador import LinkNaoEncontrado, SessaoExpirada, capturar
+from lupa_recorder.resolve.teste_link import testar_link as checar_link
+
+EXPIRA = int(time.time()) + 7200
+MASTER = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nvar.m3u8\n"
+VARIANTE = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nseg1.ts\n"
+
+PAGINAS = {
+    # player de TV: pede primeiro um "m3u8" que não é playlist (anúncio quebrado), depois a variante e
+    # a principal; só a principal com Referer passa
+    "/tv.html": f"""<script>
+        fetch('/ads/vazio.m3u8');
+        setTimeout(() => fetch('/live/var.m3u8?exp={EXPIRA}'), 200);
+        setTimeout(() => fetch('/live/master.m3u8?exp={EXPIRA}'), 400);
+        </script>""",
+    "/radio.html": '<audio autoplay src="/radio/stream"></audio>',
+    "/botao.html": """<button onclick="fetch('/live/master.m3u8')">Assistir ao vivo</button>""",
+    "/login.html": '<form><input name="email"><input type="password" name="senha"></form>',
+    "/vazia.html": "<p>sem player</p>",
+    "/outro-padrao.html": "<script>fetch('/hls/canal/playlist.txt')</script>",
+}
+
+
+class _Servidor(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _responder(self, corpo: str, tipo: str, status: int = 200) -> None:
+        dados = corpo.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(dados)))
+        self.end_headers()
+        self.wfile.write(dados)
+
+    def do_GET(self):  # noqa: N802
+        caminho = self.path.split("?")[0]
+        if caminho in PAGINAS:
+            return self._responder(f"<html><body>{PAGINAS[caminho]}</body></html>", "text/html")
+        if caminho == "/ads/vazio.m3u8":
+            return self._responder("nada aqui", "text/plain")
+        if caminho in ("/live/master.m3u8", "/hls/canal/playlist.txt"):
+            if "/" not in (self.headers.get("Referer") or ""):
+                return self._responder("sem referer", "text/plain", 403)
+            return self._responder(MASTER, "application/vnd.apple.mpegurl")
+        if caminho == "/live/var.m3u8":
+            return self._responder(VARIANTE, "application/vnd.apple.mpegurl")
+        if caminho == "/radio/stream":
+            # áudio sem fim, como uma rádio: só para quando o cliente desliga
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.end_headers()
+            quadro = bytes.fromhex("fffb9064") + bytes(413)  # quadro MP3 de 128 kbps, mudo
+            try:
+                for _ in range(400):
+                    self.wfile.write(quadro)
+                    self.wfile.flush()
+                    time.sleep(0.026)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return None
+        return self._responder("não achei", "text/plain", 404)
+
+
+@cache
+def _chromium_disponivel() -> str | None:
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            p.chromium.launch().close()
+        return None
+    except Exception as exc:  # noqa: BLE001
+        return str(exc).splitlines()[0]
+
+
+@pytest.fixture(scope="module")
+def site():
+    erro = _chromium_disponivel()
+    if erro:
+        if os.environ.get("LUPA_TESTE_NAVEGADOR") == "obrigatorio":
+            pytest.fail(f"Chromium indisponível: {erro}")
+        pytest.skip(f"Chromium indisponível: {erro}")
+    servidor = ThreadingHTTPServer(("127.0.0.1", 0), _Servidor)
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{servidor.server_address[1]}"
+    servidor.shutdown()
+
+
+def _fonte(site, pagina, **extra):
+    kind = "radio" if extra.get("protocol") == "http" else "tv"
+    return SourceConfig(**{"id": 1, "slug": "teste", "kind": kind, "protocol": "hls", "url_resolver": "navegador",
+                           "pagina_url": f"{site}{pagina}", **extra})
+
+
+def test_tv_pega_a_playlist_principal_com_os_cabecalhos(site, tmp_path):
+    fonte = _fonte(site, "/tv.html")
+    captura = capturar(fonte, espera_link_s=10, pasta_sessoes=tmp_path)
+    assert captura.url == f"{site}/live/master.m3u8?exp={EXPIRA}"
+    assert captura.headers["referer"] == f"{site}/tv.html"
+    assert "user-agent" in captura.headers and "cookie" not in captura.headers
+    # o link capturado passa no mesmo teste da troca segura (com os cabeçalhos; sem eles, 403)
+    checar_link(ResolvedInput(urls=[captura.url], headers=captura.headers), fonte)
+    with pytest.raises(ResolveError, match="403"):
+        checar_link(ResolvedInput(urls=[captura.url]), fonte)
+
+
+def test_radio_pega_o_audio_sem_esperar_o_stream_acabar(site, tmp_path):
+    inicio = time.monotonic()
+    captura = capturar(_fonte(site, "/radio.html", protocol="http"), espera_link_s=10, pasta_sessoes=tmp_path)
+    assert captura.url == f"{site}/radio/stream"
+    assert time.monotonic() - inicio < 8  # o stream dura ~10 s: não ficou esperando o fim
+
+
+def test_clique_antes_do_player(site, tmp_path):
+    with pytest.raises(LinkNaoEncontrado, match="nenhum m3u8 apareceu em 2 s na página 127.0.0.1"):
+        capturar(_fonte(site, "/botao.html"), espera_link_s=2, pasta_sessoes=tmp_path)
+    captura = capturar(_fonte(site, "/botao.html", cliques=["Botão que não existe", "Assistir"]),
+                       espera_link_s=5, pasta_sessoes=tmp_path)
+    assert captura.url.endswith("/live/master.m3u8")
+
+
+def test_padrao_do_canal(site, tmp_path):
+    captura = capturar(_fonte(site, "/outro-padrao.html", padrao_link=r"/hls/canal/"), espera_link_s=5,
+                       pasta_sessoes=tmp_path)
+    assert captura.url.endswith("/hls/canal/playlist.txt")
+
+
+def test_login_vira_sessao_expirada_e_perfil_da_conta_fica_guardado(site, tmp_path):
+    with pytest.raises(SessaoExpirada, match="cadastre uma conta") as erro:
+        capturar(_fonte(site, "/login.html"), espera_link_s=2, pasta_sessoes=tmp_path)
+    assert erro.value.codigo == "sessao_expirada"
+    with pytest.raises(SessaoExpirada, match="refaça o login da conta globo-df"):
+        capturar(_fonte(site, "/login.html", conta="globo-df"), espera_link_s=2, pasta_sessoes=tmp_path)
+    perfil = tmp_path / "globo-df"
+    assert perfil.is_dir() and (perfil.stat().st_mode & 0o777) == 0o700 and any(perfil.iterdir())
+
+
+def test_pagina_sem_player_e_pagina_que_nao_abre(site, tmp_path):
+    with pytest.raises(LinkNaoEncontrado) as erro:
+        capturar(_fonte(site, "/vazia.html"), espera_link_s=2, pasta_sessoes=tmp_path)
+    assert erro.value.codigo == "link_nao_encontrado"
+    with pytest.raises(ResolveError, match="a página 127.0.0.1 não abriu"):
+        capturar(_fonte("http://127.0.0.1:9", "/x"), espera_link_s=2, pasta_sessoes=tmp_path)

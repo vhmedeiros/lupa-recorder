@@ -200,6 +200,9 @@ class UrlResolver(StrEnum):
     static = "static"
     http_refresh = "http_refresh"
     yt_dlp = "yt_dlp"
+    # 0.3.34 (E4 do plano de renovação de link): abre a página num Chromium sem tela e pega o link
+    # do stream no tráfego de rede (Globo, Band, rádio com token). Ver resolve/navegador.py.
+    navegador = "navegador"
 
 
 class Tier(StrEnum):
@@ -273,6 +276,30 @@ class SourceConfig(BaseModel):
             "depois do GRV-04 fechar (tolerância real medida: ≥3h)."
         ),
     )
+    # ── só url_resolver=navegador (0.3.34) ──
+    pagina_url: str | None = Field(
+        default=None,
+        description=(
+            "Página com o player ao vivo. Com url_resolver=navegador, o link sai daqui a cada "
+            "renovação; com static, é o plano B da rádio que muda de servidor (E4b)."
+        ),
+    )
+    conta: str | None = Field(
+        default=None,
+        pattern=r"^[a-z0-9-]{1,64}$",
+        description="Slug da conta de login (perfil em /var/lib/lupa-recorder/sessoes/<conta>/).",
+    )
+    padrao_link: str | None = Field(
+        default=None,
+        max_length=200,
+        description=r"Expressão regular do link procurado no tráfego; padrão: \.m3u8 (hls) ou áudio (http).",
+    )
+    cliques: list[str] = Field(
+        default_factory=list,
+        max_length=5,
+        description='Textos de botão a clicar antes do player tocar (ex.: "Aceitar", "Assistir").',
+    )
+
     archive_profile: str = "copy"
     tier: Tier = Tier.standard
     transcribable: bool = False
@@ -332,7 +359,7 @@ class SourceConfig(BaseModel):
         if self.protocol == Protocol.v4l2:
             self._validar_v4l2()
         else:
-            if self.protocol != Protocol.dvb and not self.url:
+            if self.protocol != Protocol.dvb and not self.url and self.url_resolver != UrlResolver.navegador:
                 raise ValueError(
                     f"fonte {self.slug!r}: url é obrigatória pra protocol={self.protocol}"
                 )
@@ -361,7 +388,33 @@ class SourceConfig(BaseModel):
             raise ValueError(
                 f"fonte {self.slug!r}: url_refresh_url só faz sentido com url_resolver=http_refresh."
             )
+        self._validar_navegador()
         return self
+
+    def _validar_navegador(self) -> None:
+        navegador = self.url_resolver == UrlResolver.navegador
+        if navegador and not self.pagina_url:
+            raise ValueError(
+                f"fonte {self.slug!r}: url_resolver=navegador precisa de pagina_url (a página com o player)."
+            )
+        if navegador and self.protocol not in (Protocol.hls, Protocol.http):
+            raise ValueError(f"fonte {self.slug!r}: url_resolver=navegador só vale para protocol=hls ou http.")
+        if self.pagina_url:
+            if not self.pagina_url.startswith(("http://", "https://")):
+                raise ValueError(f"fonte {self.slug!r}: pagina_url precisa começar com http:// ou https://.")
+            if not navegador and self.url_resolver != UrlResolver.static:
+                raise ValueError(
+                    f"fonte {self.slug!r}: pagina_url só vale com url_resolver=navegador, ou static (plano B)."
+                )
+        if not navegador and (self.conta or self.padrao_link or self.cliques):
+            raise ValueError(f"fonte {self.slug!r}: conta, padrao_link e cliques só valem com url_resolver=navegador.")
+        if self.padrao_link:
+            try:
+                re.compile(self.padrao_link)
+            except re.error as exc:
+                raise ValueError(f"fonte {self.slug!r}: padrao_link não é uma expressão válida ({exc}).") from exc
+        if any(not c.strip() or len(c) > 80 for c in self.cliques):
+            raise ValueError(f"fonte {self.slug!r}: cada texto de clique precisa de 1 a 80 caracteres.")
 
     def _validar_v4l2(self) -> None:
         if self.kind != SourceKind.tv:

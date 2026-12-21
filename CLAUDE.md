@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.32)
+## Mapa do código (0.3.34)
 
 | Módulo | Papel |
 |---|---|
@@ -39,7 +39,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
 | `retention/gc.py` | Limpeza por prazo (tier) e por pressão de disco. Disco do sistema (0.3.13): apaga miniaturas, do dia mais antigo para o mais novo, nunca as de hoje nem o catálogo. Eventos e registros `purged` saem do catálogo depois de 30 dias (0.3.24) |
 | `thumbs/*` | Miniaturas (sprites + VTT) dos canais de TV. A hora vira sprite 10 min depois de acabar (`FECHAR_HORA_APOS_S`, 0.3.22); o dia de ontem é terminado até a hora 23 fechar (marca `.fechado`) |
 | `http/*` | Servidor local `:8383` (127.0.0.1 + Tailscale): playlist do dia, blocos, só o áudio do bloco (`audio.py`, 0.3.30, transcrição ao vivo), resumo do dia, miniaturas, ao vivo; `auth.py` = assinatura HMAC (escopo `v1\n{fonte}\n{dia}\n{expira}`) |
-| `resolve/*` | Como obter o link: `static`, `ytdlp` (só aceita `live_status=is_live`, 0.3.31), `http_refresh`. O "a cada N" do `http_refresh` é reinício planejado no supervisor (0.3.27), como o do YouTube. `ResolvedInput.headers` (0.3.32) vira `-user_agent`/`-referer`/`-headers` no `hls` e no `http` (`strategies/base.args_cabecalhos`). `teste_link.py`: o GET que aprova o link novo antes da troca |
+| `resolve/*` | Como obter o link: `static`, `ytdlp` (só aceita `live_status=is_live`, 0.3.31), `http_refresh`, `navegador` (0.3.34: Chromium sem tela pelo Playwright, pega o link no tráfego; um por vez, `_FILA`; perfil por conta em `/var/lib/lupa-recorder/sessoes/`; `SessaoExpirada`). `validade.py` lê quando o link vence (renovação 30 min antes). O "a cada N" do `http_refresh` é reinício planejado no supervisor (0.3.27), como o do YouTube. `ResolvedInput.headers` (0.3.32) vira `-user_agent`/`-referer`/`-headers` no `hls` e no `http` (`strategies/base.args_cabecalhos`). `teste_link.py`: o GET que aprova o link novo antes da troca |
 | `sync/heartbeat.py` | `POST /api/recorders/me/heartbeat` a cada 60 s (versões, discos, relógio, estado + config de cada canal, versão de config aplicada/erro) |
 | `sync/saude.py` | Saúde no heartbeat (0.3.8): processador, memória, espaço, último `doctor` e problemas de cada canal em 24 h; 0.3.9: defeitos (90% do bloco, 3 blocos seguidos) e o último aviso do ffmpeg. **Nunca manda link**: `sem_links` deixa só esquema e servidor |
 | `sync/config_remota.py` | `GET /api/recorders/me/config?desde=` a cada 30 s → valida **canal por canal** (`config.validar_canais`, 0.3.12: o errado fica como estava ou de fora, o erro vai no heartbeat), regrava o `channels.yaml` (cópia do anterior em `.anterior`, sem instante sem arquivo), aplica a diferença |
@@ -80,6 +80,11 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
 - Travas do serviço (`packaging/lupa-recorder-travas.conf`, drop-in): o gravador **não** escreve
   em `/home` (cache do yt-dlp/deno vai para `/var/lib/lupa-recorder/cache`), não vê outros `/dev`
   além de placa e ALSA, e não pode gerar root. Precisa escrever em outro lugar? Ajuste lá.
+- Resolvedor `navegador` (0.3.34): a API **síncrona** do Playwright roda numa thread
+  (`asyncio.to_thread`), nunca dentro do laço asyncio dos canais (ela recusa um laço rodando na mesma
+  thread). Resposta de stream de áudio não acaba: **nunca** leia o corpo (`text()`/`body()`) dela, só o
+  do m3u8. Nos testes, importe `testar_link` com apelido (`as checar_link`): com o nome `test*`, o
+  pytest o coleta como teste.
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - Listas compartilhadas com o GC/miniaturas são mutadas **no lugar** pelo gerente (os laços
   releem a cada ciclo) — não troque por cópias. Foi uma cópia da partida que fez TV criada com o

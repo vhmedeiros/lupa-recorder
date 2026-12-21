@@ -1,0 +1,214 @@
+"""`url_resolver=navegador` (0.3.34, E4 do plano `Lupa/docs/gravacao-tv-radio/renovacao-de-link.md`).
+
+Abre a página do canal (`pagina_url`) num Chromium sem tela e pega o link do stream **no tráfego de
+rede**, não na tela: não procura botão nem elemento, só o pedido do m3u8 (ou do áudio). Mudança de
+layout do site quebra menos. Serve para canal cujo link vence e só sai da página (Globo, Band, rádio
+com token).
+
+- **Um navegador por vez** na máquina (`_FILA`): cada renovação abre, pega o link e fecha. Duas na
+  mesma hora esperam a vez. Roda numa thread (API síncrona do Playwright), fora do laço dos canais.
+- **Perfil por conta** (`conta`): `/var/lib/lupa-recorder/sessoes/<conta>/`, pasta 0700, onde fica o
+  login feito uma vez por uma pessoa (E5). Sem conta, perfil novo e descartado a cada vez. O perfil é
+  dado sensível: nunca vai para log nem diagnóstico.
+- **Cabeçalhos:** `User-Agent`, `Referer`, `Origin` e `Cookie` do pedido capturado seguem para o
+  ffmpeg e para o teste do link (`ResolvedInput.headers`): muitos CDNs recusam o link sem eles.
+- **Sessão expirada:** nenhum link apareceu e a página mostra um campo de senha → `SessaoExpirada`
+  (`codigo="sessao_expirada"`), para a Lupa pedir o login de novo.
+- Mensagens de erro **sem link** (só o servidor), como manda a regra do `sem_links`.
+
+O Chromium vem da release (`playwright install --with-deps --only-shell chromium`, em
+`PASTA_NAVEGADOR`); o `doctor` confere.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from lupa_recorder.config import Protocol, SourceConfig
+from lupa_recorder.resolve.base import ResolvedInput, ResolveError
+from lupa_recorder.resolve.validade import ler_validade
+
+PASTA_NAVEGADOR = Path("/opt/lupa-recorder/navegador")
+PASTA_SESSOES = Path("/var/lib/lupa-recorder/sessoes")
+
+ESPERA_LINK_S = 45.0
+ESPERA_PAGINA_S = 30.0
+ESPERA_CLIQUE_S = 5.0
+PADRAO_HLS = r"\.m3u8(\?|$)"
+PADRAO_AUDIO = r"(\.(mp3|aac|aacp|ogg|opus)(\?|$)|/stream(/|\?|$)|/;|/live(/|\?|$))"
+TIPOS_HLS = ("mpegurl",)
+TIPOS_AUDIO = ("audio/", "application/ogg")
+CABECALHOS_REPASSADOS = ("user-agent", "referer", "origin", "cookie")
+ARGS_CHROMIUM = [
+    "--mute-audio",
+    "--autoplay-policy=no-user-gesture-required",
+    "--disable-dev-shm-usage",
+    "--no-first-run",
+]
+
+_FILA = threading.Lock()
+
+
+class SessaoExpirada(ResolveError):
+    codigo = "sessao_expirada"
+
+
+class LinkNaoEncontrado(ResolveError):
+    codigo = "link_nao_encontrado"
+
+
+@dataclass
+class Captura:
+    url: str
+    headers: dict[str, str]
+
+
+def servidor(url: str) -> str:
+    try:
+        return urlsplit(url).hostname or "?"
+    except ValueError:
+        return "?"
+
+
+def pasta_da_conta(conta: str, raiz: Path | None = None) -> Path:
+    pasta = (raiz or PASTA_SESSOES) / conta
+    pasta.mkdir(parents=True, exist_ok=True)
+    pasta.chmod(0o700)
+    return pasta
+
+
+def _bate(url: str, tipo: str, padrao: re.Pattern, tipos: tuple[str, ...]) -> bool:
+    return bool(padrao.search(url)) or any(t in tipo for t in tipos)
+
+
+def _cabecalhos(pedido) -> dict[str, str]:
+    todos = pedido.all_headers()
+    return {k: v for k, v in ((k.lower(), v) for k, v in todos.items()) if k in CABECALHOS_REPASSADOS and v}
+
+
+def _escolher(candidatos: list, hls: bool):
+    """No HLS, só vale resposta que é playlist (`#EXTM3U`); a principal (com variantes) primeiro."""
+    if not hls:
+        return candidatos[0] if candidatos else None
+    validos = []
+    for resposta in candidatos:
+        try:
+            texto = resposta.text()
+        except Exception:  # noqa: BLE001 - resposta que sumiu (página navegou): ignora
+            continue
+        if texto.lstrip().startswith("#EXTM3U"):
+            validos.append((resposta, "#EXT-X-STREAM-INF" in texto))
+    principais = [r for r, master in validos if master]
+    return (principais or [r for r, _ in validos] or [None])[0]
+
+
+def _pede_login(pagina) -> bool:
+    try:
+        return pagina.locator("input[type=password]").count() > 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def capturar(
+    source: SourceConfig,
+    *,
+    espera_link_s: float = ESPERA_LINK_S,
+    pasta_sessoes: Path | None = None,
+    abrir=None,
+) -> Captura:
+    """Abre a página e devolve o primeiro link de stream que passou. Síncrono: rode numa thread."""
+    if abrir is None:
+        os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(PASTA_NAVEGADOR))
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError as exc:  # pragma: no cover - release sem o Playwright
+            raise ResolveError("Playwright não instalado nesta release; reinstale a release") from exc
+        abrir = sync_playwright
+
+    hls = source.protocol == Protocol.hls
+    padrao = re.compile(source.padrao_link or (PADRAO_HLS if hls else PADRAO_AUDIO), re.IGNORECASE)
+    tipos = TIPOS_HLS if hls else TIPOS_AUDIO
+    pagina_url = source.pagina_url or ""
+    onde = servidor(pagina_url)
+
+    with _FILA, abrir() as p:
+        navegador = None
+        try:
+            if source.conta:
+                contexto = p.chromium.launch_persistent_context(
+                    str(pasta_da_conta(source.conta, pasta_sessoes)), headless=True, args=ARGS_CHROMIUM
+                )
+            else:
+                navegador = p.chromium.launch(headless=True, args=ARGS_CHROMIUM)
+                contexto = navegador.new_context()
+        except Exception as exc:
+            raise ResolveError(f"não consegui abrir o navegador: {str(exc).splitlines()[0][:200]}") from exc
+        try:
+            candidatos: list = []
+
+            def ao_responder(resposta) -> None:
+                if resposta.status < 400 and _bate(
+                    resposta.url, (resposta.headers.get("content-type") or "").lower(), padrao, tipos
+                ):
+                    candidatos.append(resposta)
+
+            contexto.on("response", ao_responder)
+            pagina = contexto.new_page()
+            try:
+                pagina.goto(pagina_url, wait_until="domcontentloaded", timeout=ESPERA_PAGINA_S * 1000)
+            except Exception as exc:
+                raise ResolveError(f"a página {onde} não abriu: {str(exc).splitlines()[0][:200]}") from exc
+            for texto in source.cliques:
+                try:
+                    pagina.get_by_text(texto).first.click(timeout=ESPERA_CLIQUE_S * 1000)
+                except Exception:  # noqa: BLE001 - botão que não apareceu desta vez: segue
+                    pass
+
+            limite = time.monotonic() + espera_link_s
+            escolhida = None
+            vistos = 0
+            while time.monotonic() < limite:
+                pagina.wait_for_timeout(500)
+                if len(candidatos) > vistos:
+                    vistos = len(candidatos)
+                    escolhida = _escolher(list(candidatos), hls)
+                    if escolhida is not None:
+                        break
+            if escolhida is None:
+                if _pede_login(pagina):
+                    if source.conta:
+                        raise SessaoExpirada(
+                            f"sessão expirada: a página {onde} pediu login de novo; refaça o login da conta "
+                            f"{source.conta} no gravador"
+                        )
+                    raise SessaoExpirada(f"a página {onde} pede login; cadastre uma conta para este canal")
+                tipo = "m3u8" if hls else "stream de áudio"
+                raise LinkNaoEncontrado(
+                    f"nenhum {tipo} apareceu em {espera_link_s:.0f} s na página {onde} "
+                    "(o player não tocou, ou o padrão do link não bate)"
+                )
+            return Captura(url=escolhida.url, headers=_cabecalhos(escolhida.request))
+        finally:
+            try:
+                contexto.close()
+            finally:
+                if navegador is not None:
+                    navegador.close()
+
+
+class NavegadorResolver:
+    def __init__(self, *, capturador=capturar) -> None:
+        self._capturar = capturador
+
+    async def resolve(self, source: SourceConfig) -> ResolvedInput:
+        if not source.pagina_url:
+            raise ResolveError(f"fonte {source.slug!r}: url_resolver=navegador sem pagina_url.")
+        captura = await asyncio.to_thread(self._capturar, source)
+        return ResolvedInput(urls=[captura.url], headers=captura.headers, expira_em=ler_validade(captura.url))

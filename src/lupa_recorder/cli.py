@@ -14,6 +14,7 @@ import os
 import signal
 import sys
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -132,6 +133,14 @@ def _montar_parser() -> argparse.ArgumentParser:
     p_probe.add_argument("--config", default="agent.toml", help="Pra saber o disco livre e projetar retenção.")
     p_probe.add_argument("--segundos", type=int, default=20, help="Duração do teste de captura real.")
     p_probe.add_argument("--sem-captura", action="store_true", help="Pula o teste de captura real (só metadata).")
+    # 0.3.34 (E4): testar a receita de um canal url_resolver=navegador antes de cadastrar
+    p_probe.add_argument("--navegador", action="store_true",
+                         help="A URL é a página do player: abre no Chromium e pega o link no tráfego.")
+    p_probe.add_argument("--protocolo", choices=["hls", "http"], default="hls",
+                         help="Com --navegador: hls (m3u8, TV) ou http (áudio, rádio).")
+    p_probe.add_argument("--conta", help="Com --navegador: slug da conta (perfil com login).")
+    p_probe.add_argument("--padrao", help="Com --navegador: expressão do link procurado.")
+    p_probe.add_argument("--clique", action="append", default=[], help="Com --navegador: texto de botão a clicar.")
 
     return parser
 
@@ -140,6 +149,8 @@ def _comando_probe(args: argparse.Namespace) -> int:
     if args.dvb:
         print("--dvb ainda não é suportado nesta fase (GRV-01 — placa adiada por custo).", file=sys.stderr)
         return 1
+    if getattr(args, "navegador", False):
+        return _probe_navegador(args)
 
     disco_livre_gb = None
     dias_retencao = 5
@@ -171,6 +182,56 @@ def _comando_probe(args: argparse.Namespace) -> int:
         _imprimir_resultado_probe(resultado)
 
     return 1 if resultado.erro and not resultado.alcancavel else 0
+
+
+def _probe_navegador(args: argparse.Namespace, *, capturar=None, testar=None) -> int:
+    """`probe --navegador`: abre a página, mostra o que achou e testa o link, **sem imprimir o link**
+    (só o servidor; a saída é colada em conversa). Sugere o cadastro."""
+    from pydantic import ValidationError
+
+    from lupa_recorder.config import SourceConfig
+    from lupa_recorder.resolve.base import ResolvedInput, ResolveError
+    from lupa_recorder.resolve.navegador import capturar as capturar_padrao
+    from lupa_recorder.resolve.navegador import servidor
+    from lupa_recorder.resolve.teste_link import testar_link
+    from lupa_recorder.resolve.validade import ler_validade
+    from lupa_recorder.sync.saude import sem_links
+
+    cadastro = {
+        "protocol": args.protocolo, "url_resolver": "navegador", "pagina_url": args.url,
+        **({"conta": args.conta} if args.conta else {}),
+        **({"padrao_link": args.padrao} if args.padrao else {}),
+        **({"cliques": args.clique} if args.clique else {}),
+    }
+    try:
+        fonte = SourceConfig(id=1, slug="probe", kind="tv" if args.protocolo == "hls" else "radio", **cadastro)
+    except ValidationError as exc:
+        print(f"Erro: {exc.errors()[0]['msg'].removeprefix('Value error, ')}", file=sys.stderr)
+        return 1
+    print(f"▸ Abrindo a página no navegador ({servidor(args.url)})")
+    try:
+        captura = (capturar or capturar_padrao)(fonte)
+    except ResolveError as exc:
+        print(f"  ❌ {sem_links(str(exc))}" + (f"  [{exc.codigo}]" if exc.codigo != "erro" else ""))
+        return 1
+    print(f"  link achado ............. {servidor(captura.url)} (o link não é impresso: pode ter token)")
+    print(f"  cabeçalhos repassados ... {', '.join(sorted(captura.headers)) or 'nenhum'}")
+    expira = ler_validade(captura.url)
+    if expira:
+        print(f"  vence em ................ {(expira - time.time()) / 60:.0f} min "
+              "(a renovação fica para 30 min antes)")
+    else:
+        print("  vence em ................ não dá para ler no link (vale o refresh_interval_seconds)")
+    try:
+        (testar or testar_link)(ResolvedInput(urls=[captura.url], headers=captura.headers), fonte)
+    except ResolveError as exc:
+        print(f"  teste do link ........... ❌ {sem_links(str(exc))}")
+        return 1
+    print("  teste do link ........... ✅ responde")
+    print("\n▸ Cadastro sugerido (channels.yaml ou tela Gravadores):")
+    for chave, valor in cadastro.items():
+        print(f"  {chave}: {valor}")
+    return 0
 
 
 def _channels_path_ao_lado_do_agent(agent_path: Path) -> Path:
