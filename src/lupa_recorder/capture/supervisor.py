@@ -27,7 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from lupa_recorder.capture import conteudo
+from lupa_recorder.capture import conteudo, plano_b
 from lupa_recorder.capture.fatias import indexar as indexar_fatias
 from lupa_recorder.capture.policy import BackoffPolicy, FlappingTracker
 from lupa_recorder.capture.segments import (
@@ -48,11 +48,13 @@ from lupa_recorder.catalog.models import (
     registrar_evento,
 )
 from lupa_recorder.catalog.recover import obter_duracao_ms_via_ffprobe
+from lupa_recorder.config import Protocol as Origem
 from lupa_recorder.config import SourceConfig, SourceKind, UrlResolver
 from lupa_recorder.ferramentas import localizar
 from lupa_recorder.resolve import criar_resolver
 from lupa_recorder.resolve.base import ResolvedInput, ResolveError, Resolver
 from lupa_recorder.resolve.teste_link import testar_link
+from lupa_recorder.resolve.validade import parece_token
 from lupa_recorder.sync.saude import sem_links
 from lupa_recorder.thumbs.extract import extrair_miniaturas_do_segmento
 from lupa_recorder.thumbs.manager import pasta_thumbs_do_dia
@@ -76,6 +78,8 @@ TEMPO_SAUDAVEL_PRA_RESETAR_BACKOFF_S = 300.0
 # novo é buscado e testado com o ffmpeg antigo ainda gravando; só se der certo o ffmpeg é trocado.
 # Se falhar, o antigo segue e a busca é refeita depois destas esperas (a última se repete).
 ESPERAS_RENOVACAO_S = (60.0, 120.0, 300.0, 600.0)
+# Plano B da rádio (0.3.35): a procura do link novo na página (Chromium + 20 s de áudio) tem este teto.
+PRAZO_PLANO_B_S = 240.0
 # Busca + teste juntos: o yt-dlp leva até 2 × 30 s, o teste até 15 s por link.
 PRAZO_RENOVACAO_S = 150.0
 # Defeitos no conteúdo (0.3.9): no máximo 2 análises ao mesmo tempo na máquina toda. Os 26 canais
@@ -209,6 +213,10 @@ class SourceSupervisor:
         testador: Callable[[ResolvedInput, SourceConfig], None] = testar_link,
         sleep=asyncio.sleep,
         agora=time.time,
+        procurar_link: Callable | None = None,
+        classificar: Callable[[str], str] = plano_b.classificar_queda,
+        confirmar: Callable[[str], None] | None = None,
+        ao_trocar_link: Callable[[SourceConfig, str, str, bool], None] | None = None,
     ) -> None:
         self.source = source
         self.data_root = data_root
@@ -244,6 +252,17 @@ class SourceSupervisor:
         self.situacao_link: SituacaoLink | None = (
             SituacaoLink(resolvedor=str(source.url_resolver)) if self._renovavel else None
         )
+        # Plano B da rádio que muda de servidor (0.3.35, E4b): link fixo com a página da rádio.
+        self.plano_b: plano_b.EstadoPlanoB | None = (
+            plano_b.EstadoPlanoB()
+            if source.url_resolver == UrlResolver.static and source.pagina_url
+            and source.protocol in (Origem.http, Origem.hls)
+            else None
+        )
+        self._procurar_link = procurar_link
+        self._classificar = classificar
+        self._confirmar = confirmar
+        self._ao_trocar_link = ao_trocar_link
         self._proximo_resolvido: ResolvedInput | None = None
         # validade do link que o ffmpeg está usando agora (0.3.34), para agendar a renovação
         self._expira_em: float | None = None
@@ -306,6 +325,12 @@ class SourceSupervisor:
 
             if resultado.motivo == MotivoParada.reinicio_planejado:
                 # não é falha — reinicia na hora, sem contar pra backoff/flapping.
+                self.estado = EstadoSupervisor.reiniciando
+                continue
+
+            if self.plano_b is not None and await self._tentar_plano_b():
+                # link novo achado e testado: sobe já com ele, sem backoff
+                self.tentativas = 0
                 self.estado = EstadoSupervisor.reiniciando
                 continue
 
@@ -473,6 +498,56 @@ class SourceSupervisor:
             self._renovacao_em_curso = None
             if renovacao is not None and not renovacao.done():
                 renovacao.cancel()
+
+    async def _tentar_plano_b(self) -> bool:
+        """O link fixo morreu de vez? Procura o novo na página da rádio (E4b, decisão D8). True = trocou."""
+        from lupa_recorder.resolve.navegador import capturar, servidor
+
+        estado, agora, antigo = self.plano_b, self._agora(), self.source.url or ""
+        classe = await asyncio.to_thread(self._classificar, antigo)
+        estado.registrar(classe)
+        if not estado.pode_procurar(agora):
+            if estado.esgotou(agora) and not estado.esgotado_avisado:
+                estado.esgotado_avisado = True
+                self._evento("plano_b_esgotado", f"o link morreu de novo e já houve {plano_b.TROCAS_POR_DIA} trocas "
+                             "em 24 h: não procuro mais por hoje; confira a rádio", nivel=logging.ERROR)
+            return False
+        self._evento("plano_b_procura", f"o link fixo morreu ({estado.erros_seguidos} erros de endereço seguidos em "
+                     f"{servidor(antigo)}); procurando o novo na página da rádio", nivel=logging.INFO)
+        procurar = self._procurar_link or capturar
+        confirmar = self._confirmar or (
+            lambda url: plano_b.confirmar_ao_vivo(url, testar=lambda r: self._testador(r, self.source))
+        )
+
+        async def buscar() -> str:
+            captura = await asyncio.to_thread(procurar, self.source)
+            if captura.url == antigo:
+                raise ResolveError("a página ainda toca o mesmo link")
+            await asyncio.to_thread(confirmar, captura.url)
+            return captura.url
+
+        try:
+            novo = await asyncio.wait_for(buscar(), timeout=PRAZO_PLANO_B_S)
+        except Exception as exc:  # noqa: BLE001 - qualquer falha da procura: segue tentando o link antigo
+            estado.procura_falhou(agora)
+            texto = sem_links(str(exc).strip().splitlines()[-1])[:300] if str(exc).strip() else type(exc).__name__
+            self._evento("plano_b_falhou", f"não achei um link novo que sirva ({texto}); procuro de novo em 1 h e "
+                         "sigo tentando o link antigo")
+            return False
+
+        fixo = not parece_token(novo)
+        self.source = self.source.model_copy(update={"url": novo})
+        estado.trocou(agora)
+        motivo = f"plano B: {servidor(antigo)} deu erro de endereço {plano_b.ERROS_PARA_PROCURAR} vezes seguidas"
+        self._evento("plano_b_trocou", f"link novo achado na página e testado ({servidor(antigo)} → {servidor(novo)}); "
+                     "gravando com ele" + ("" if fixo else ". Ele tem token e vai vencer: troque o canal para "
+                                           "url_resolver=navegador"), nivel=logging.INFO)
+        if self._ao_trocar_link is not None:
+            try:
+                self._ao_trocar_link(self.source, antigo, motivo, fixo)
+            except Exception:  # o aviso não pode derrubar a gravação
+                logger.exception("fonte %s: falha avisando a troca do link", self.source.slug)
+        return True
 
     def _espera_do_navegador(self) -> float:
         """0.3.34: a página que não deu o link não é aberta de novo em segundos (cada vez é um Chromium e

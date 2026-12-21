@@ -234,6 +234,16 @@ def _probe_navegador(args: argparse.Namespace, *, capturar=None, testar=None) ->
     return 0
 
 
+def _avisador_de_link(cfg):
+    """Plano B da rádio (0.3.35): como avisar a Lupa do link novo. Sem [lupa], ninguém a avisar."""
+    lupa = cfg.agent.lupa
+    if lupa is None:
+        return None
+    from lupa_recorder.sync import link_novo
+
+    return lambda slug, url, motivo: link_novo.avisar(lupa.url, lupa.recorder_key, slug, url, motivo)
+
+
 def _channels_path_ao_lado_do_agent(agent_path: Path) -> Path:
     candidato = agent_path.parent / "channels.yaml"
     return candidato
@@ -429,6 +439,7 @@ async def _supervisionar_todas_as_fontes(cfg: Config, caminho_channels: Path) ->
         tier_por_fonte=tier_por_fonte,
         slugs_tv=slugs_tv,
         slugs_miniaturas=slugs_miniaturas,
+        avisar_link=_avisador_de_link(cfg),
     )
     tarefas = [gerente.rodar(list(cfg.channels.sources), stop_event)]
     tarefas.append(

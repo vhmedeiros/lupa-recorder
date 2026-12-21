@@ -17,15 +17,16 @@ Cada fonte tem o próprio `asyncio.Event` de parada; o `stop_event` global (SIGT
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from lupa_recorder.capture.supervisor import SourceSupervisor
 from lupa_recorder.catalog.recover import registrar_recover, remuxar_orfaos
-from lupa_recorder.config import SourceConfig, SourceKind, Tier
+from lupa_recorder.config import SourceConfig, SourceKind, Tier, UrlResolver
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,7 @@ class GerenteDeFontes:
         slugs_tv: list[str],
         slugs_miniaturas: list[str] | None = None,
         criar_supervisor: Callable[..., SourceSupervisor] = SourceSupervisor,
+        avisar_link: Callable[[str, str, str], Awaitable] | None = None,
     ):
         self.data_root = data_root
         self.catalog_conn = catalog_conn
@@ -75,6 +77,9 @@ class GerenteDeFontes:
         # 0.3.23: só as TVs com a opção "Miniaturas" ligada (antes, toda TV gerava)
         self.slugs_miniaturas = slugs_miniaturas if slugs_miniaturas is not None else []
         self._criar = criar_supervisor
+        # 0.3.35 (E4b): plano B trocou o link de uma rádio → avisa a Lupa (`sync/link_novo.py`)
+        self._avisar_link = avisar_link
+        self._avisos: set[asyncio.Task] = set()
         self._ativas: dict[str, _Ativa] = {}
         self._lock = asyncio.Lock()
 
@@ -117,14 +122,30 @@ class GerenteDeFontes:
                 slug, len(resultado.recuperados), len(resultado.falhas),
             )
 
+    def _link_trocado(self, slug: str, fonte: SourceConfig, anterior: str, motivo: str, fixo: bool) -> None:
+        """O plano B achou o link novo (supervisor já grava com ele). A cópia daqui também troca: assim a
+        config que a Lupa devolve com o link novo chega sem diferença, e o canal não reinicia de novo."""
+        ativa = self._ativas.get(slug)
+        if ativa is not None:
+            ativa.fonte = fonte
+        if not fixo or self._avisar_link is None or not fonte.url:
+            return  # com token: não vira link fixo na Lupa
+        tarefa = asyncio.ensure_future(self._avisar_link(slug, fonte.url, motivo))
+        self._avisos.add(tarefa)
+        tarefa.add_done_callback(self._avisos.discard)
+
     async def _subir(self, fonte: SourceConfig) -> None:
         await self._recuperar(fonte.slug)
+        extras = {}
+        if fonte.url_resolver == UrlResolver.static and fonte.pagina_url:
+            extras["ao_trocar_link"] = functools.partial(self._link_trocado, fonte.slug)
         sup = self._criar(
             fonte,
             self.data_root,
             catalog_conn=self.catalog_conn,
             system_root=self.system_root,
             live_root=self.live_root,
+            **extras,
         )
         parar = asyncio.Event()
         tarefa = asyncio.create_task(sup.run_forever(parar), name=f"fonte:{fonte.slug}")

@@ -160,3 +160,10 @@ def test_pagina_sem_player_e_pagina_que_nao_abre(site, tmp_path):
     assert erro.value.codigo == "link_nao_encontrado"
     with pytest.raises(ResolveError, match="a página 127.0.0.1 não abriu"):
         capturar(_fonte("http://127.0.0.1:9", "/x"), espera_link_s=2, pasta_sessoes=tmp_path)
+
+
+def test_plano_b_da_radio_de_link_fixo_acha_o_audio_na_pagina(site, tmp_path):
+    # canal static + pagina_url (E4b, 0.3.35): o mesmo capturar, com o padrão de áudio
+    fonte = SourceConfig(id=2, slug="radio", kind="radio", protocol="http", url="http://servidor-velho.exemplo/live",
+                         pagina_url=f"{site}/radio.html")
+    assert capturar(fonte, espera_link_s=10, pasta_sessoes=tmp_path).url == f"{site}/radio/stream"

@@ -24,16 +24,16 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.34)
+## Mapa do código (0.3.35)
 
 | Módulo | Papel |
 |---|---|
 | `cli.py` | `run`, `doctor`, `status`, `bench`, `probe`, `recover`… O `run` monta o gerente de canais, GC, miniaturas, fatias, HTTP local e os laços de conversa com a Lupa |
 | `config.py` | `agent.toml` + `channels.yaml` (pydantic). `SourceConfig` concentra as regras de um canal — a tela Gravadores da Lupa (`apps/recorders/forms.py`) **espelha** essas regras: mudou aqui, mude lá |
-| `capture/supervisor.py` | Laço de UM canal: resolve o link, sobe o ffmpeg, vigia (watchdog, backoff, flapping), reinicia. Troca segura (0.3.32): no reinício planejado o link novo é buscado e testado em segundo plano (`_buscar_e_testar`) com o ffmpeg antigo gravando; falhou, o antigo segue (`ESPERAS_RENOVACAO_S`). `SituacaoLink` vai no heartbeat |
+| `capture/supervisor.py` | Laço de UM canal: resolve o link, sobe o ffmpeg, vigia (watchdog, backoff, flapping), reinicia. Troca segura (0.3.32): no reinício planejado o link novo é buscado e testado em segundo plano (`_buscar_e_testar`) com o ffmpeg antigo gravando; falhou, o antigo segue (`ESPERAS_RENOVACAO_S`). `SituacaoLink` vai no heartbeat. Plano B da rádio (0.3.35, `capture/plano_b.py`): link fixo com `pagina_url` que dá erro de endereço 3 vezes procura o novo na página (`_tentar_plano_b`), troca `self.source` e chama `ao_trocar_link` |
 | `capture/strategies/*.py` | O comando ffmpeg por origem: `hls`, `http_progressive`, `rtsp`, `youtube` (yt-dlp + deno), `v4l2` (placa HDMI, x264) |
 | `capture/conteudo.py` | Defeitos no conteúdo de cada bloco (0.3.9): `silencedetect`, e na TV `blackdetect` + `freezedetect` só nos quadros-chave, com `nice`. No máximo 2 análises ao mesmo tempo. Resultado em `segment.conteudo` |
-| `capture/gerente.py` | `GerenteDeFontes`: sobe/para/troca **um** canal sem tocar nos outros (`aplicar(novas)`) |
+| `capture/gerente.py` | `GerenteDeFontes`: sobe/para/troca **um** canal sem tocar nos outros (`aplicar(novas)`). Plano B (0.3.35): `_link_trocado` troca a cópia da config (a versão nova da Lupa chega sem diferença) e avisa a Lupa (`sync/link_novo.py`) |
 | `capture/fatias.py` | Índice de quadros-chave → playlist em pedaços de ~6 s (`#EXT-X-BYTERANGE`) |
 | `catalog/*` | SQLite dos blocos (`db`, `models`), `recover` de `.part` órfão (nunca apaga o que falhou: mantém o `.part` ou renomeia para `.quarentena`) |
 | `retention/gc.py` | Limpeza por prazo (tier) e por pressão de disco. Disco do sistema (0.3.13): apaga miniaturas, do dia mais antigo para o mais novo, nunca as de hoje nem o catálogo. Eventos e registros `purged` saem do catálogo depois de 30 dias (0.3.24) |
