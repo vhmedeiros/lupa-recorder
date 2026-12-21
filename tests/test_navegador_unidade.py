@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import time
 
 import pytest
@@ -147,3 +148,18 @@ def test_probe_navegador_erros(capsys):
     assert cli._probe_navegador(_args(), capturar=lambda s: Captura("https://cdn/x.m3u8", {}), testar=reprova) == 1
     assert "403" in capsys.readouterr().out
     assert cli._probe_navegador(_args(conta="Com Espaço")) == 1
+
+
+def test_caminho_do_chromium_so_com_a_pasta_da_release(monkeypatch, tmp_path):
+    from lupa_recorder.resolve import navegador
+
+    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+    monkeypatch.setattr(navegador, "PASTA_NAVEGADOR", tmp_path / "nao-existe")
+    navegador.preparar_ambiente()
+    assert "PLAYWRIGHT_BROWSERS_PATH" not in os.environ  # dev e CI: o padrão do Playwright
+    monkeypatch.setattr(navegador, "PASTA_NAVEGADOR", tmp_path)
+    navegador.preparar_ambiente()
+    assert os.environ["PLAYWRIGHT_BROWSERS_PATH"] == str(tmp_path)
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", "/outro")
+    navegador.preparar_ambiente()
+    assert os.environ["PLAYWRIGHT_BROWSERS_PATH"] == "/outro"  # o do serviço manda

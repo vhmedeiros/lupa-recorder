@@ -77,6 +77,14 @@ def servidor(url: str) -> str:
         return "?"
 
 
+def preparar_ambiente() -> None:
+    """Aponta o Playwright para o Chromium da release, se a pasta existir e ninguém tiver apontado antes
+    (o serviço já define `PLAYWRIGHT_BROWSERS_PATH`; isto vale para o `probe` e o `doctor` à mão). Sem
+    a pasta (desenvolvimento, CI), fica o padrão do Playwright."""
+    if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and PASTA_NAVEGADOR.is_dir():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(PASTA_NAVEGADOR)
+
+
 def pasta_da_conta(conta: str, raiz: Path | None = None) -> Path:
     pasta = (raiz or PASTA_SESSOES) / conta
     pasta.mkdir(parents=True, exist_ok=True)
@@ -125,7 +133,7 @@ def capturar(
 ) -> Captura:
     """Abre a página e devolve o primeiro link de stream que passou. Síncrono: rode numa thread."""
     if abrir is None:
-        os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(PASTA_NAVEGADOR))
+        preparar_ambiente()
         try:
             from playwright.sync_api import sync_playwright
         except ImportError as exc:  # pragma: no cover - release sem o Playwright

@@ -160,12 +160,11 @@ def checar_ferramentas(
 
 def _abrir_chromium(abrir_de_verdade: bool) -> str:
     """Caminho (e versão, se abrir) do Chromium da release. Erro vira exceção com a 1ª linha."""
-    import os
-
-    from lupa_recorder.resolve.navegador import ARGS_CHROMIUM, PASTA_NAVEGADOR
-
-    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(PASTA_NAVEGADOR))
     from playwright.sync_api import sync_playwright
+
+    from lupa_recorder.resolve.navegador import ARGS_CHROMIUM, preparar_ambiente
+
+    preparar_ambiente()
 
     with sync_playwright() as p:
         caminho = p.chromium.executable_path
