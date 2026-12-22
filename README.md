@@ -283,9 +283,14 @@ Reinstalar o número que está em uso (06/12/2026) não apaga a pasta dele: a no
 `releases/<versão>-<data>`, e o `current` só troca quando ela está pronta. Isso vale também para a
 pasta em que o serviço ainda roda, se a instalação anterior foi sem `--restart`. As pastas antigas
 ficam em `/opt/lupa-recorder/releases/`; dá para apagar à mão as que não estão em uso.
-Se a release mudou o `packaging/` (serviços do systemd), rode antes `sudo ./packaging/bootstrap.sh`.
-Se mudou só o arquivo do serviço (como na 0.3.6), basta copiá-lo antes de reiniciar:
-`sudo install -m 0644 packaging/lupa-recorder.service /etc/systemd/system/ && sudo systemctl daemon-reload`.
+O instalador se mantém em dia sozinho (22/12/2026): se o `packaging/install-release.sh` do repo
+for diferente da cópia em `/usr/local/sbin`, ele troca a cópia e roda a versão nova (aviso "Este
+script mudou no repo"). Os serviços do systemd e as travas que já existem em `/etc/systemd/system`
+também são trocados quando mudam, guardando o anterior em `<arquivo>.anterior`; o que não existe não
+é criado (travas tiradas de propósito continuam fora). Antes disso, a 0.3.35 instalou com o script
+velho e ficou sem o Chromium. Máquina com instalador anterior a esta data: copie-o uma vez à mão,
+`sudo install -m 0755 packaging/install-release.sh /usr/local/sbin/lupa-recorder-install-release`.
+O resto do `packaging/` (journald, timer novo) ainda pede `sudo ./packaging/bootstrap.sh`.
 
 **Limite de memória** (06/12/2026): `MemoryHigh=20%` e `MemoryMax=25%` da memória da máquina
 (antes, 2G fixo). O teto vale para o gravador e todos os ffmpeg, e inclui o cache dos blocos recém-

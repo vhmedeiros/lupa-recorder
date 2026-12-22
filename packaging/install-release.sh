@@ -48,6 +48,22 @@ for f in pyproject.toml uv.lock .python-version; do
   fi
 done
 
+# O próprio script (22/12/2026). O bootstrap copia este arquivo para /usr/local/sbin uma vez, e o
+# `git pull` não atualiza a cópia: a 0.3.35 instalou com o script velho, sem o Chromium. Se o do
+# repo for outro, ele substitui a cópia instalada e roda no lugar deste, com os mesmos argumentos.
+# LUPA_INSTALL_SCRIPT_ATUAL evita voltar aqui de novo (um laço, se a cópia não puder ser trocada).
+SCRIPT_REPO="$REPO/packaging/install-release.sh"
+SCRIPT_ESTE="$(readlink -f "$0")"
+if [ -z "${LUPA_INSTALL_SCRIPT_ATUAL:-}" ] && [ -f "$SCRIPT_REPO" ] \
+    && [ "$(readlink -f "$SCRIPT_REPO")" != "$SCRIPT_ESTE" ] && ! cmp -s "$SCRIPT_REPO" "$SCRIPT_ESTE"; then
+  echo "== Este script mudou no repo: usando a versão nova =="
+  if [ "$SCRIPT_ESTE" = "/usr/local/sbin/lupa-recorder-install-release" ]; then
+    install -m 0755 "$SCRIPT_REPO" "$SCRIPT_ESTE"
+    echo "  $SCRIPT_ESTE atualizado"
+  fi
+  LUPA_INSTALL_SCRIPT_ATUAL=1 exec bash "$SCRIPT_REPO" "$VERSAO" "$REPO" ${RESTART:+"$RESTART"}
+fi
+
 # Python gerenciado pelo uv, num lugar legível pelo usuário do serviço (não em /root).
 # A versão em uso nunca é apagada (06/12/2026). Antes, reinstalar o número que estava rodando
 # apagava a pasta debaixo do serviço: o gravador perdia os próprios arquivos até reiniciar, e se
@@ -112,6 +128,26 @@ fi
 # troca atômica do symlink (ln -sfn não deixa janela sem alvo)
 ln -sfn "releases/$(basename "$DESTINO")" "$OPT/current"
 echo "  $OPT/current -> releases/$(basename "$DESTINO")"
+
+# Unidades do systemd e travas (22/12/2026): o bootstrap as copiou uma vez, e versões novas mudam
+# o que elas precisam (0.3.34: PLAYWRIGHT_BROWSERS_PATH nas travas). A que existe e é diferente da
+# do repo é trocada; a antiga fica ao lado, em `<arquivo>.anterior`.
+# A que não existe não é criada: travas tiradas de propósito continuam fora.
+atualizar_unidade() {
+  local novo="$1" instalado="$2"
+  if [ ! -f "$instalado" ]; then
+    echo "  $instalado não existe: deixo como está"
+  elif ! cmp -s "$novo" "$instalado"; then
+    cp -p "$instalado" "$instalado.anterior"
+    install -m 0644 "$novo" "$instalado"
+    echo "  $instalado atualizado (o anterior ficou em $instalado.anterior)"
+  fi
+}
+echo "== Unidades do systemd =="
+for unit in lupa-recorder.service lupa-recorder-doctor.service lupa-recorder-doctor.timer; do
+  atualizar_unidade "$REPO/packaging/$unit" "/etc/systemd/system/$unit"
+done
+atualizar_unidade "$REPO/packaging/lupa-recorder-travas.conf" /etc/systemd/system/lupa-recorder.service.d/travas.conf
 
 systemctl daemon-reload || true
 
