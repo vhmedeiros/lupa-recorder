@@ -36,10 +36,6 @@ PORTA_PADRAO = 9222
 DURACAO_S = 15 * 60
 ESPERA_TRAVA_S = 120.0  # uma renovação em curso leva até ~80 s (página + espera do link)
 ESPERA_FECHAR_S = 15.0
-# o que deixa o Chromium da sessão parecido com um Chrome comum (ver docstring)
-ARGS_SEM_AUTOMACAO = ["--disable-blink-features=AutomationControlled"]
-IGNORAR_ARGS_PADRAO = ["--enable-automation"]
-OPCOES_PESSOA = {"locale": "pt-BR", "timezone_id": "America/Sao_Paulo"}
 
 
 class ContaEmUso(ResolveError):
@@ -155,8 +151,8 @@ def abrir(
 ) -> None:
     """Abre o perfil da conta com depuração remota e segura até fechar (tempo, `fechar`, Ctrl+C). Bloqueia."""
     from lupa_recorder.resolve.navegador import (
-        ARGS_CHROMIUM,
         _identidade,
+        abrir_perfil,
         pasta_da_conta,
         preparar_ambiente,
     )
@@ -180,14 +176,6 @@ def abrir(
             avisar("▸ Esperando a conta ficar livre (uma renovação pode estar em curso)…")
         with trava_da_conta(conta, raiz, esperar_s=esperar_trava_s), abrir_playwright() as p:
             ua = _identidade(p)
-            opcoes = {
-                "headless": True,
-                "args": [*ARGS_CHROMIUM, *ARGS_SEM_AUTOMACAO,
-                         f"--remote-debugging-port={porta}", "--remote-debugging-address=127.0.0.1"],
-                "ignore_default_args": IGNORAR_ARGS_PADRAO,
-                **OPCOES_PESSOA,
-                **({"user_agent": ua} if ua else {}),
-            }
             perfil = str(pasta_da_conta(conta, raiz))
             # o estado vai antes do navegador: com a porta aberta, o `sessao estado` já diz "aberta"
             estado = caminho_estado(conta, raiz)
@@ -196,12 +184,10 @@ def abrir(
             try:
                 estado.write_text(json.dumps({"pid": os.getpid(), "fecha_em": fecha_em, "porta": porta}))
                 estado.chmod(0o600)
-                try:
-                    contexto = p.chromium.launch_persistent_context(perfil, channel="chromium", **opcoes)
-                except Exception as exc:  # noqa: BLE001 - release sem o Chromium completo
-                    avisar(f"  ⚠️ Chromium completo indisponível ({str(exc).splitlines()[0][:100]}); usando o "
-                           "sem tela, que o captcha pode recusar. Reinstale a release.")
-                    contexto = p.chromium.launch_persistent_context(perfil, **opcoes)
+                contexto = abrir_perfil(
+                    p, perfil, ua=ua, avisar=avisar,
+                    args=[f"--remote-debugging-port={porta}", "--remote-debugging-address=127.0.0.1"],
+                )
                 fechou = {"sim": False}
                 contexto.on("close", lambda *_: fechou.update(sim=True))
                 pagina = contexto.pages[0] if contexto.pages else contexto.new_page()

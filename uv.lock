@@ -191,7 +191,7 @@ wheels = [
 
 [[package]]
 name = "lupa-recorder"
-version = "0.3.43"
+version = "0.3.44"
 source = { editable = "." }
 dependencies = [
     { name = "deno" },
