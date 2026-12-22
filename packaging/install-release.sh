@@ -85,6 +85,22 @@ fi
 
 (cd "$REPO" && "$UV" python install && "$UV" sync --frozen --no-dev --no-editable)
 
+# 0.3.34 (E4): Chromium do `url_resolver=navegador`, na versão que o Playwright do uv.lock pede, e as
+# bibliotecas do sistema que ele usa (apt). Fica em $OPT/navegador, fora da release: as versões
+# convivem em pastas próprias. Falhar aqui não impede a instalação: só os canais navegador param
+# (o `doctor` acusa).
+echo "== Chromium (canais url_resolver=navegador) =="
+mkdir -p "$OPT/navegador"
+if PLAYWRIGHT_BROWSERS_PATH="$OPT/navegador" "$DESTINO/bin/playwright" install --with-deps --only-shell chromium \
+    > /tmp/lupa-recorder-chromium.log 2>&1; then
+  echo "  ok ($(du -sh "$OPT/navegador" | cut -f1) em $OPT/navegador)"
+else
+  echo "⚠️  o Chromium não instalou (veja /tmp/lupa-recorder-chromium.log). Canais url_resolver=navegador não vão funcionar." >&2
+fi
+chmod -R a+rX "$OPT/navegador"
+LUPA_USER_ID="$(stat -c %U /var/lib/lupa-recorder 2>/dev/null || echo lupa)"
+install -d -m 0700 -o "$LUPA_USER_ID" -g "$LUPA_USER_ID" /var/lib/lupa-recorder/sessoes 2>/dev/null || true
+
 INSTALADA="$("$DESTINO/bin/lupa-recorder" --version | awk '{print $2}')"
 echo "  versão instalada: $INSTALADA"
 if [ "$INSTALADA" != "$VERSAO" ]; then

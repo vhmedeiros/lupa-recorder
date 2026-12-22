@@ -18,6 +18,7 @@ import urllib.request
 
 from lupa_recorder.config import SourceConfig
 from lupa_recorder.resolve.base import ResolvedInput, ResolveError
+from lupa_recorder.resolve.validade import ler_validade
 
 
 def extrair_por_caminho(dados: dict, caminho: str) -> str | None:
@@ -53,4 +54,4 @@ class HttpRefreshResolver:
         url = await asyncio.to_thread(
             _buscar_url_fresca_sync, source.url_refresh_url, source.url_refresh_json_path
         )
-        return ResolvedInput(urls=[url])
+        return ResolvedInput(urls=[url], expira_em=ler_validade(url))

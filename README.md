@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.33**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.34**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.33 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.34 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.16 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -115,6 +115,13 @@ A regra do projeto não é "nunca falhar". É **perceber a falha e voltar sozinh
 | `youtube` | Live do YouTube | cópia | Use o link `/@canal/live`; reinicia a cada 3 h; só grava se estiver ao vivo (0.3.31) |
 | `v4l2` | Placa de captura HDMI | recomprime (x264) | O canal é escolhido no aparelho ligado à placa |
 
+**Link que vence e só sai da página** (Globo, Band, rádio com token), 0.3.34: `url_resolver: navegador`
+com a `pagina_url` do player. O gravador abre a página num Chromium sem tela, pega o link do `.m3u8`
+(ou do áudio, em `protocol: http`) no tráfego de rede e repassa ao ffmpeg os cabeçalhos do pedido
+(`User-Agent`, `Referer`, `Origin`, `Cookie`). Renova a cada `refresh_interval_seconds` ou 30 min
+antes de o link vencer, se a validade estiver no link; sempre testando antes de trocar. Um navegador
+por vez na máquina. Plano: [renovação de link](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/renovacao-de-link.md).
+
 **Cópia** guarda o sinal como veio e quase não usa processador. A placa HDMI entrega vídeo bruto, por
 isso precisa recomprimir.
 
@@ -216,7 +223,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.33 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.34 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -247,6 +254,8 @@ Ative **Restore on AC Power Loss = Power On**. Sem isso, a máquina não liga so
 | `/var/lib/lupa-recorder/channels.yaml` | canais (`.anterior` é a versão de antes) |
 | `/var/lib/lupa-recorder/catalog.sqlite3` | catálogo dos blocos |
 | `/var/lib/lupa-recorder/thumbs/` | miniaturas |
+| `/var/lib/lupa-recorder/sessoes/<conta>/` | perfil do navegador com o login de cada conta (0.3.34). Dado sensível: **não copie** |
+| `/opt/lupa-recorder/navegador/` | o Chromium dos canais `navegador` (~260 MB, instalado pela release) |
 | `/mnt/acervo/lupa-recorder/<canal>/<AAAA-MM-DD>/HHMMSS.ts` | blocos (`.part` = sendo gravado) |
 | `/run/lupa-recorder/live` | ao vivo, em memória |
 
@@ -318,9 +327,13 @@ Com **Gerenciar pela Lupa** ligado, a Lupa escreve este arquivo. **Não o edite 
 | `kind` | obrigatório | `tv` ou `radio` |
 | `protocol` | obrigatório | ver a seção 3 |
 | `url` | — | link (não vale para a placa) |
-| `url_resolver` | `static` | `static` (link fixo), `yt_dlp` (YouTube) ou `http_refresh` (link que muda) |
+| `url_resolver` | `static` | `static` (link fixo), `yt_dlp` (YouTube), `http_refresh` (link que muda, por uma API) ou `navegador` (link que só sai da página, 0.3.34) |
 | `quality_profile` | — | qualidade do YouTube, por exemplo `480p` |
-| `url_refresh_url`, `url_refresh_json_path`, `refresh_interval_seconds` | —, `url`, `2400` | só `http_refresh` |
+| `url_refresh_url`, `url_refresh_json_path`, `refresh_interval_seconds` | —, `url`, `2400` | só `http_refresh` (o intervalo vale também no `navegador`) |
+| `pagina_url` | — | `navegador`: a página com o player (`url` não é preciso). `static`: página da rádio, plano B (a procura chega numa versão nova) |
+| `conta` | — | `navegador`: perfil com login, em `/var/lib/lupa-recorder/sessoes/<conta>/` |
+| `padrao_link` | `\.m3u8` ou áudio | `navegador`: expressão do link procurado no tráfego |
+| `cliques` | — | `navegador`: até 5 textos de botão a clicar antes de o player tocar (`Aceitar`, `Assistir`) |
 | `archive_profile` | `copy` | `copy`; na placa, `x264-720p` ou `x264-480p` |
 | `tier` | `standard` | quantos dias guardar (seção 10) |
 | `segment_seconds` | `240` | tamanho do bloco; precisa dividir 3600 sem sobra |
@@ -346,6 +359,14 @@ Antes, teste o link:
 ```
 
 Ele diz se o link funciona, quantos GB por dia vai gastar e sugere o cadastro.
+
+Canal `navegador` (0.3.34): dê a **página** e teste a receita antes de cadastrar. A saída mostra só o
+servidor do link achado, os cabeçalhos repassados, quando ele vence e se respondeu:
+
+```bash
+/opt/lupa-recorder/current/bin/lupa-recorder probe --navegador "https://pagina-do-ao-vivo" \
+    [--protocolo http] [--conta globo-df] [--padrao 'live.*\.m3u8'] [--clique "Assistir"]
+```
 
 ## 9. Operação do dia a dia
 
@@ -395,6 +416,7 @@ quer dizer que todos os gravadores estão mandando só o áudio.
 |---|---|
 | ffmpeg e ffprobe | não estão instalados |
 | yt-dlp e deno | faltam e há canal do YouTube (yt-dlp com mais de 60 dias: ⚠️) |
+| Navegador (0.3.34) | há canal `navegador` e o Chromium não abre (sem canal, só ⚠️) |
 | Relógio | está mais de 2 s errado |
 | Configuração | há erro nos arquivos |
 | Discos | não existem, não aceitam escrita ou têm menos de 1 GB livre |
@@ -472,6 +494,9 @@ Todos os números: [`bench.md`](bench.md).
 | Canal reinicia sem parar | link caiu ou mudou | `probe`; trocar o link |
 | Conferir se o link renovou (0.3.33) | — | `journalctl -u lupa-recorder | grep -E 'link novo testado|renovacao'` |
 | Evento `renovacao_falhou` no journal (0.3.32) | o link novo do YouTube ou do `http_refresh` não respondeu; o canal **segue gravando com o link atual** | Se repetir, `probe` no link do canal; o heartbeat mostra as falhas seguidas e o último erro |
+| Canal `navegador`: `sessão expirada` (0.3.34) | o site pediu login de novo | refazer o login da conta no gravador (login remoto, E5 do plano) |
+| Canal `navegador`: `nenhum m3u8 apareceu` | o player não tocou sem um clique, ou o link tem outra cara | `probe --navegador` com `--clique` ou `--padrao` |
+| `doctor`: navegador ❌ | o Chromium não abre (biblioteca faltando, travas do serviço) | ver `/tmp/lupa-recorder-chromium.log` da instalação; reinstalar a release |
 | TV do YouTube parou | live trocou de endereço, ou yt-dlp velho | usar `/@canal/live`; atualizar |
 | YouTube: "live event will begin" | a live não começou | esperado |
 | `placa ... não existe` | solta ou em outra porta USB | recolocar; conferir `ls /dev/v4l/by-path/` |
@@ -590,6 +615,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.34 | Resolvedor `navegador`: abre a página do player num Chromium sem tela e pega o link no tráfego de rede, com os cabeçalhos do pedido; perfil por conta (`sessoes/<conta>/`), um navegador por vez, cliques opcionais, `sessão expirada` quando a página pede senha. Validade lida do link (`exp`, `Expires`, `hdnts`, JWT) renova 30 min antes de vencer (vale também para `http_refresh`). Falha ao abrir a página espera 1, 2, 5 e 10 min. `probe --navegador`; checagem no `doctor`; Chromium instalado pela release. E4 do plano de renovação de link | — |
 | 0.3.33 | A troca de link que deu certo também vai para o journal (`link novo testado; trocando o ffmpeg`, evento `link_renovado`); antes só a falha aparecia | — |
 | 0.3.32 | Troca segura do link renovável (YouTube, `http_refresh`): no reinício planejado, o link novo é buscado e **testado com o ffmpeg antigo ainda gravando**; só se responder o ffmpeg troca. Se falhar, o antigo segue e a busca volta em 1, 2, 5 e depois a cada 10 min (evento `renovacao_falhou`). Cabeçalhos do link (`User-Agent`, `Referer`, outros) chegam ao ffmpeg nas origens `hls` e `http`. Situação do link no heartbeat (`link`: renovado em, próxima, falhas, último erro, sem o link). E3 do plano de renovação de link | — |
 | 0.3.31 | YouTube só ao vivo: o resolvedor pede o `live_status` junto com o link e recusa vídeo gravado, live agendada ou encerrada, com o motivo no erro (antes gravava o vídeo em laço, sem erro). E1 do plano de renovação de link | — |

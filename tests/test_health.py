@@ -251,6 +251,8 @@ hmac_secret = "segredo-de-teste-com-mais-de-16"
 
 def test_rodar_todas_e_resumo(monkeypatch):
     monkeypatch.setattr(checks, "checar_relogio", lambda: checks.Checagem("relógio", Status.ok, "ok"))
+    # o Chromium de verdade fica nos testes do navegador
+    monkeypatch.setattr(checks, "checar_navegador", lambda cfg: checks.Checagem("navegador", Status.ok, "ok"))
     cs = rodar_todas(None, erro_carga_config="boom", incluir_rede=False)
 
     ok, avisos, falhas = resumir(cs)

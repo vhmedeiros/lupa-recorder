@@ -728,3 +728,60 @@ async def test_falha_na_partida_conta_na_situacao_do_link(tmp_path):
     situacao = sup.situacao_link.para_heartbeat()
     assert situacao["falhas_seguidas"] == 1 and situacao["renovado_em"] is None
     assert "SEGREDO" not in situacao["ultimo_erro"]
+
+
+# ── resolvedor navegador (0.3.34, E4): validade do link e espera entre tentativas ──
+
+FONTE_NAVEGADOR = {"protocol": "hls", "kind": "tv", "url": None, "url_resolver": "navegador",
+                   "pagina_url": "https://tv.exemplo/ao-vivo", "refresh_interval_seconds": 5400}
+
+
+class ResolverComValidade(ResolverFalso):
+    def __init__(self, expira_em):
+        super().__init__(urls=["https://cdn/x.m3u8"])
+        self.expira_em = expira_em
+
+    async def resolve(self, source):
+        self.chamadas += 1
+        return ResolvedInput(urls=self.urls, expira_em=self.expira_em)
+
+
+async def test_link_com_validade_renova_30_min_antes_de_vencer(tmp_path):
+    relogio = RelogioFalso()
+    stop = asyncio.Event()
+    stop.set()
+    for vence_em_min, esperado_min in [(60, 30), (600, None), (20, 5)]:
+        sup = _supervisor(source_overrides=FONTE_NAVEGADOR, data_root=tmp_path, agora=relogio.agora,
+                          sleep=relogio.sleep, launcher=LauncherFalso(lambda: ProcessoFalso()),
+                          resolver=ResolverComValidade(relogio.agora() + vence_em_min * 60))
+        await sup._ciclo(stop)
+        situacao = sup.situacao_link
+        intervalo = situacao.proxima_renovacao - relogio.agora()
+        if esperado_min is None:  # vence depois do intervalo do canal: vale o intervalo
+            assert 5400 <= intervalo < 5400 + 240
+        else:
+            assert intervalo == esperado_min * 60
+        assert situacao.para_heartbeat()["expira_em"]
+
+
+async def test_navegador_que_falha_espera_a_escada_e_manda_o_codigo(tmp_path):
+    from lupa_recorder.resolve.navegador import SessaoExpirada
+
+    class ResolverSemLogin(ResolverFalso):
+        async def resolve(self, source):
+            raise SessaoExpirada("sessão expirada: a página tv.exemplo pediu login de novo")
+
+    relogio, stop, esperas = RelogioFalso(), asyncio.Event(), []
+
+    async def sleep_que_conta(segundos):
+        esperas.append(segundos)
+        if len(esperas) >= 2:
+            stop.set()
+        await asyncio.sleep(0)
+
+    sup = _supervisor(source_overrides=FONTE_NAVEGADOR, data_root=tmp_path, agora=relogio.agora,
+                      sleep=sleep_que_conta, resolver=ResolverSemLogin())
+    await sup.run_forever(stop)
+    assert esperas[:2] == [60.0, 120.0]  # não abre o Chromium de novo em segundos
+    situacao = sup.situacao_link.para_heartbeat()
+    assert situacao["ultimo_erro_codigo"] == "sessao_expirada" and situacao["resolvedor"] == "navegador"

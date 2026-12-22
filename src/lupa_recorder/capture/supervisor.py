@@ -67,6 +67,10 @@ SIGTERM_GRACE_S = 5.0  # achado de campo (Bloomberg): SIGTERM sozinho não basta
 # ele sai na hora. Nada se perde: desde a 0.3.6 cada pacote já está gravado (`flush_packets=1`).
 SEGUNDO_PEDIDO_GRACE_S = 3.0
 YOUTUBE_RESTART_INTERVAL_S = 3 * 3600  # ajuste 2026-08-28 — metade da janela medida (~6h)
+# 0.3.34: link com validade legível (resolve/validade.py) renova 30 min antes de vencer, nunca em
+# menos de 5 min (link que já chega quase vencido não pode virar renovação sem fim).
+MARGEM_ANTES_DE_VENCER_S = 30 * 60
+INTERVALO_MINIMO_RENOVACAO_S = 5 * 60
 TEMPO_SAUDAVEL_PRA_RESETAR_BACKOFF_S = 300.0
 # Troca segura do link (0.3.32, E3 do plano de renovação de link). No reinício planejado, o link
 # novo é buscado e testado com o ffmpeg antigo ainda gravando; só se der certo o ffmpeg é trocado.
@@ -123,13 +127,18 @@ class SituacaoLink:
     falhas_seguidas: int = 0
     ultimo_erro: str | None = None
     ultimo_erro_em: float | None = None
+    # 0.3.34: validade lida do link (se der) e o tipo do último erro (ex.: `sessao_expirada`)
+    expira_em: float | None = None
+    ultimo_erro_codigo: str | None = None
 
-    def deu_certo(self, agora: float) -> None:
-        self.renovado_em, self.falhas_seguidas = agora, 0
+    def deu_certo(self, agora: float, expira_em: float | None = None) -> None:
+        self.renovado_em, self.falhas_seguidas, self.expira_em = agora, 0, expira_em
+        self.ultimo_erro_codigo = None
 
-    def falhou(self, agora: float, erro: str) -> None:
+    def falhou(self, agora: float, erro: str, codigo: str = "erro") -> None:
         self.falhas_seguidas += 1
         self.ultimo_erro, self.ultimo_erro_em = sem_links(erro)[:300], agora
+        self.ultimo_erro_codigo = codigo
 
     def para_heartbeat(self) -> dict:
         return {
@@ -139,6 +148,8 @@ class SituacaoLink:
             "falhas_seguidas": self.falhas_seguidas,
             "ultimo_erro": self.ultimo_erro,
             "ultimo_erro_em": _iso(self.ultimo_erro_em),
+            "ultimo_erro_codigo": self.ultimo_erro_codigo,
+            "expira_em": _iso(self.expira_em),
         }
 
 
@@ -234,6 +245,8 @@ class SourceSupervisor:
             SituacaoLink(resolvedor=str(source.url_resolver)) if self._renovavel else None
         )
         self._proximo_resolvido: ResolvedInput | None = None
+        # validade do link que o ffmpeg está usando agora (0.3.34), para agendar a renovação
+        self._expira_em: float | None = None
         self._renovacao_em_curso: asyncio.Future | None = None
         # tarefas de background (extração de thumbnail) — precisa de referência forte, senão
         # o asyncio pode coletar a tarefa no meio antes dela rodar (pegadinha documentada:
@@ -242,7 +255,7 @@ class SourceSupervisor:
 
     @property
     def _renovavel(self) -> bool:
-        return self.source.url_resolver in (UrlResolver.yt_dlp, UrlResolver.http_refresh)
+        return self.source.url_resolver in (UrlResolver.yt_dlp, UrlResolver.http_refresh, UrlResolver.navegador)
 
     def _offset_restart_planejado_s(self) -> int:
         # "deslocado por fonte" (plano §7.4) — não faz todo mundo reiniciar junto.
@@ -260,6 +273,7 @@ class SourceSupervisor:
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
         while not stop_event.is_set():
+            espera_minima = 0.0
             try:
                 resultado = await self._ciclo(stop_event)
             except (ResolveError, StrategyError) as exc:
@@ -269,8 +283,9 @@ class SourceSupervisor:
                 # traceback inteiro a cada tentativa. Segue o mesmo backoff de qualquer queda.
                 texto = sem_links(str(exc).strip().splitlines()[-1])[:500] if str(exc).strip() else type(exc).__name__
                 if self.situacao_link is not None:
-                    self.situacao_link.falhou(self._agora(), texto)
+                    self.situacao_link.falhou(self._agora(), texto, getattr(exc, "codigo", "erro"))
                 self._evento("fonte_indisponivel", texto)
+                espera_minima = self._espera_do_navegador()
                 resultado = ResultadoCiclo(
                     motivo=MotivoParada.processo_morreu, tentativas_desde_ultimo_sucesso=self.tentativas
                 )
@@ -301,7 +316,7 @@ class SourceSupervisor:
                 if self.flapping.esta_flapping(self._agora())
                 else EstadoSupervisor.reiniciando
             )
-            atraso = self.backoff.atraso_para_tentativa(self.tentativas)
+            atraso = max(self.backoff.atraso_para_tentativa(self.tentativas), espera_minima)
             self._evento(
                 "restart",
                 f"parou ({resultado.motivo}), tentativa {self.tentativas}, esperando {atraso:.0f}s",
@@ -317,7 +332,8 @@ class SourceSupervisor:
         if resolved is None:
             resolved = await self.resolver.resolve(self.source)
             if self.situacao_link is not None:
-                self.situacao_link.deu_certo(self._agora())
+                self.situacao_link.deu_certo(self._agora(), resolved.expira_em)
+        self._expira_em = resolved.expira_em
 
         garantir_pastas_do_dia(self.data_root, self.source.slug)
         self._preparar_ao_vivo()
@@ -442,11 +458,11 @@ class SourceSupervisor:
         restart_planejado_em = None
         if self.source.url_resolver == UrlResolver.yt_dlp:
             restart_planejado_em = inicio + YOUTUBE_RESTART_INTERVAL_S + self._offset_restart_planejado_s()
-        elif self.source.url_resolver == UrlResolver.http_refresh:
+        elif self.source.url_resolver in (UrlResolver.http_refresh, UrlResolver.navegador):
             # 0.3.27: o link renovável é buscado de novo a cada `refresh_interval_seconds`, como
             # promete a opção. Antes, só era buscado quando o canal caía — com o token vencendo
             # no meio da gravação, o canal caía primeiro e só depois renovava.
-            restart_planejado_em = inicio + self.source.refresh_interval_seconds + self._offset_restart_planejado_s()
+            restart_planejado_em = inicio + self._intervalo_renovacao(inicio)
 
         if self.situacao_link is not None:
             self.situacao_link.proxima_renovacao = restart_planejado_em
@@ -457,6 +473,23 @@ class SourceSupervisor:
             self._renovacao_em_curso = None
             if renovacao is not None and not renovacao.done():
                 renovacao.cancel()
+
+    def _espera_do_navegador(self) -> float:
+        """0.3.34: a página que não deu o link não é aberta de novo em segundos (cada vez é um Chromium e
+        um acesso ao site): segue a escada da renovação, pelas falhas seguidas."""
+        if self.source.url_resolver != UrlResolver.navegador or self.situacao_link is None:
+            return 0.0
+        falhas = max(self.situacao_link.falhas_seguidas, 1)
+        return ESPERAS_RENOVACAO_S[min(falhas, len(ESPERAS_RENOVACAO_S)) - 1]
+
+    def _intervalo_renovacao(self, agora: float) -> float:
+        """`refresh_interval_seconds` (com o deslocamento por canal), ou 30 min antes de o link vencer,
+        se a validade for conhecida e vier antes (0.3.34)."""
+        intervalo = self.source.refresh_interval_seconds + self._offset_restart_planejado_s()
+        if self._expira_em is not None:
+            ate_vencer = self._expira_em - MARGEM_ANTES_DE_VENCER_S - agora
+            intervalo = min(intervalo, max(ate_vencer, INTERVALO_MINIMO_RENOVACAO_S))
+        return intervalo
 
     async def _buscar_e_testar(self) -> ResolvedInput:
         """O link novo, já testado. Roda em segundo plano, com o ffmpeg antigo gravando."""
@@ -519,7 +552,7 @@ class SourceSupervisor:
                     # link novo pronto e respondendo: agora sim troca o ffmpeg
                     self._proximo_resolvido = renovacao.result()
                     if self.situacao_link is not None:
-                        self.situacao_link.deu_certo(agora)
+                        self.situacao_link.deu_certo(agora, self._proximo_resolvido.expira_em)
                     # 0.3.33: o sucesso também fica no journal e no catálogo (antes, só a falha
                     # aparecia, e não dava para conferir se a troca aconteceu). Não conta como problema.
                     self._evento("link_renovado", "link novo testado; trocando o ffmpeg", nivel=logging.INFO)
@@ -531,7 +564,7 @@ class SourceSupervisor:
                 espera = ESPERAS_RENOVACAO_S[min(falhas, len(ESPERAS_RENOVACAO_S)) - 1]
                 restart_planejado_em = agora + espera
                 if self.situacao_link is not None:
-                    self.situacao_link.falhou(agora, texto)
+                    self.situacao_link.falhou(agora, texto, getattr(erro, "codigo", "erro"))
                     self.situacao_link.proxima_renovacao = restart_planejado_em
                 self._evento(
                     "renovacao_falhou",

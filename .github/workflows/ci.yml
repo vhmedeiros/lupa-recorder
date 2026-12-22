@@ -26,8 +26,15 @@ jobs:
       - name: Ruff (lint)
         run: uv run ruff check .
 
+      # 0.3.34: os testes do resolvedor navegador abrem um Chromium de verdade contra uma página
+      # local. Aqui eles são obrigatórios (sem o Chromium, falham em vez de pular).
+      - name: Chromium (testes do resolvedor navegador)
+        run: uv run playwright install --with-deps --only-shell chromium
+
       - name: Pytest
         run: uv run pytest -q
+        env:
+          LUPA_TESTE_NAVEGADOR: obrigatorio
 
       - name: Scripts de instalação (sintaxe)
         run: |

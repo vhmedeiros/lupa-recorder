@@ -15,7 +15,11 @@ from lupa_recorder.config import SourceConfig
 
 
 class ResolveError(Exception):
-    """Erro ao resolver a URL de uma fonte — mensagem já pronta pra log do supervisor."""
+    """Erro ao resolver a URL de uma fonte — mensagem já pronta pra log do supervisor.
+
+    `codigo` (0.3.34): o tipo do erro, para a Lupa mostrar o que fazer (ex.: `sessao_expirada`)."""
+
+    codigo: str = "erro"
 
 
 @dataclass
@@ -31,6 +35,9 @@ class ResolvedInput:
     urls: list[str]
     resolvido_em: float = field(default_factory=time.monotonic)
     headers: dict[str, str] = field(default_factory=dict)
+    # 0.3.34: quando o link vence (epoch, relógio de parede), se der para ler (`resolve/validade.py`).
+    # O supervisor agenda a renovação para 30 min antes.
+    expira_em: float | None = None
 
 
 class Resolver(Protocol):
