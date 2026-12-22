@@ -19,17 +19,43 @@ Só ao vivo (20/12/2026, E1 do plano `renovacao-de-link.md` da Lupa): cada chama
 um link que apontasse para vídeo gravado, live agendada ou live encerrada gravava esse vídeo em
 laço, sem erro. O `--match-filter` não serve: o yt-dlp só não devolve nada, com código 0 e sem
 dizer por quê.
+
+Uma chamada só, e a mesma versão da live (0.3.38, 22/12/2026): o YouTube serve a mesma live em
+duas versões de lista, e **cada chamada ao yt-dlp recebe uma delas, ao acaso**. As duas têm o
+mesmo conteúdo com números de pedaço (e marcas de tempo) diferentes: no SBT, 7 a 8 pedaços de
+5 s (35–40 s). Medido no gravador: a imagem do pedaço N de uma versão é a do pedaço N+7 da
+outra, e o som do mesmo número é idêntico dentro da mesma versão. Até a 0.3.37 o vídeo e o áudio
+vinham de duas chamadas; quando cada uma pegava uma versão, o `-copyts` da captura alinhava
+marcas que não correspondiam ao mesmo instante, e o som gravava 35 s fora. Agora:
+- vídeo e áudio saem de **uma** chamada (`-f "bestvideo[...]+bestaudio"`, os links em
+  `requested_formats`): nas medições, as duas listas de uma chamada sempre vieram da mesma versão;
+- e, por garantia, o par é **conferido**: as duas listas do YouTube têm de terminar no mesmo
+  número de pedaço (`ultimo_pedaco`). Desencontradas, pede de novo (`TENTATIVAS_MESMA_VERSAO`);
+  sem acerto, é erro, e o supervisor tenta de novo mais tarde (no reinício planejado, o ffmpeg
+  antigo segue gravando). Lista que não abre não reprova o par: quem decide é o ffmpeg.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 import subprocess
+import urllib.request
 from collections.abc import Callable
+from urllib.parse import urlparse
 
 from lupa_recorder.config import SourceConfig
 from lupa_recorder.ferramentas import localizar
 from lupa_recorder.resolve.base import ResolvedInput, ResolveError
+
+logger = logging.getLogger(__name__)
+
+TENTATIVAS_MESMA_VERSAO = 4
+# as duas listas de uma mesma versão terminam no mesmo pedaço; 1 de folga para uma delas ter
+# ganhado o pedaço novo entre um pedido e outro
+FOLGA_PEDACOS = 1
+LISTA_TIMEOUT_S = 10
 
 
 def comando_base_ytdlp(*, achar: Callable[[str], str | None] = localizar) -> list[str]:
@@ -52,11 +78,18 @@ MOTIVO_NAO_AO_VIVO = {
 }
 
 
-def _resolver_formato(base: list[str], url: str, formato: str, *, rodar=subprocess.run) -> str:
-    """Uma URL (vídeo ou áudio) da live, só se ela estiver ao vivo agora."""
+def _resolver_par(base: list[str], url: str, altura: str, *, rodar=subprocess.run) -> tuple[str, str]:
+    """Os links do vídeo e do áudio da live numa chamada só, se ela estiver ao vivo agora."""
+    formato = f"bestvideo[height<={altura}]+bestaudio"
     try:
         saida = rodar(
-            [*base, "-f", formato, "-O", "live_status", "-O", "url", url],
+            [
+                *base, "-f", formato,
+                "-O", "live_status",
+                "-O", "%(requested_formats.0.url)s",
+                "-O", "%(requested_formats.1.url)s",
+                url,
+            ],
             capture_output=True,
             text=True,
             timeout=30,
@@ -67,23 +100,73 @@ def _resolver_formato(base: list[str], url: str, formato: str, *, rodar=subproce
     except subprocess.TimeoutExpired as exc:
         raise ResolveError(f"yt-dlp demorou demais resolvendo {url}: {exc}") from exc
     linhas = [linha.strip() for linha in saida.splitlines() if linha.strip()]
-    if len(linhas) < 2:
+    if not linhas:
         raise ResolveError(f"yt-dlp não devolveu URL de vídeo/áudio pra {url} (live fora do ar?).")
-    situacao, link = linhas[0], linhas[1]
+    situacao = linhas[0]
     if situacao != "is_live":
         motivo = MOTIVO_NAO_AO_VIVO.get(situacao, f"situação {situacao!r}")
         raise ResolveError(f"{url} não está ao vivo agora: {motivo}. Use o link /@canal/live.")
-    return link
+    links = [linha for linha in linhas[1:3] if linha.startswith(("http://", "https://"))]
+    if len(links) != 2:
+        raise ResolveError(f"yt-dlp não devolveu URL de vídeo/áudio pra {url} (live fora do ar?).")
+    return links[0], links[1]
+
+
+_SEQUENCIA = re.compile(r"^#EXT-X-MEDIA-SEQUENCE:(\d+)", re.MULTILINE)
+
+
+def ultimo_pedaco(lista: str) -> int | None:
+    """O número do último pedaço de uma lista HLS ao vivo (`MEDIA-SEQUENCE` + pedaços - 1)."""
+    m = _SEQUENCIA.search(lista)
+    if not m:
+        return None
+    pedacos = sum(1 for linha in lista.splitlines() if linha.strip() and not linha.startswith("#"))
+    return int(m.group(1)) + pedacos - 1 if pedacos else None
+
+
+def _baixar_lista(url: str) -> str:
+    with urllib.request.urlopen(url, timeout=LISTA_TIMEOUT_S) as r:  # noqa: S310 (link do yt-dlp)
+        return r.read(2_000_000).decode("utf-8", errors="replace")
+
+
+def _do_youtube(url: str) -> bool:
+    return (urlparse(url).hostname or "").endswith(".googlevideo.com")
+
+
+def diferenca_de_versao(video: str, audio: str, *, baixar=_baixar_lista) -> int | None:
+    """Quantos pedaços a lista do áudio está à frente da do vídeo (negativo: atrás).
+    None quando não dá para conferir (não é do YouTube, ou uma lista não abriu)."""
+    if not (_do_youtube(video) and _do_youtube(audio)):
+        return None
+    try:
+        fim_video, fim_audio = ultimo_pedaco(baixar(video)), ultimo_pedaco(baixar(audio))
+    except (OSError, ValueError):
+        return None
+    if fim_video is None or fim_audio is None:
+        return None
+    return fim_audio - fim_video
 
 
 def resolve_youtube_urls_sync(
-    url: str, quality_profile: str = "480p", *, rodar=subprocess.run
+    url: str, quality_profile: str = "480p", *, rodar=subprocess.run, baixar=_baixar_lista
 ) -> tuple[str, str]:
     base = comando_base_ytdlp()
     altura = quality_profile.rstrip("p") or "480"
-    video = _resolver_formato(base, url, f"bestvideo[height<={altura}]", rodar=rodar)
-    audio = _resolver_formato(base, url, "bestaudio", rodar=rodar)
-    return video, audio
+    diferenca = 0
+    for tentativa in range(1, TENTATIVAS_MESMA_VERSAO + 1):
+        video, audio = _resolver_par(base, url, altura, rodar=rodar)
+        diferenca = diferenca_de_versao(video, audio, baixar=baixar)
+        if diferenca is None or abs(diferenca) <= FOLGA_PEDACOS:
+            return video, audio
+        # sem link no log: só a diferença
+        logger.warning(
+            "%s: vídeo e áudio vieram de versões diferentes da live (%+d pedaços); pedindo de novo (%d/%d)",
+            url, diferenca, tentativa, TENTATIVAS_MESMA_VERSAO,
+        )
+    raise ResolveError(
+        f"o YouTube mandou vídeo e áudio de versões diferentes da live {TENTATIVAS_MESMA_VERSAO} vezes "
+        f"seguidas ({diferenca:+d} pedaços): o som gravaria fora de sincronia. Tento de novo mais tarde."
+    )
 
 
 class YtDlpResolver:
