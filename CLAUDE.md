@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.40)
+## Mapa do código (0.3.41)
 
 | Módulo | Papel |
 |---|---|
@@ -62,6 +62,8 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
   pedaços de 10 s: até ~10 s). Se ele não sair em 5 s, o supervisor manda **outro** SIGTERM, que
   corta a espera; só depois de mais 3 s vem o SIGKILL. Isto **não** é o "dois SIGTERM seguidos"
   da 0.3.6: lá os dois chegavam juntos, e o ffmpeg ainda guardava dados na memória.
+  Na troca planejada (0.3.41, `PRIMEIRO_PEDIDO_TROCA_S`), o 2º pedido sai em 1 s: era a maior parte
+  do buraco de cada troca. Não encurte a parada comum, que não tem um ffmpeg novo esperando.
 - Placa v4l2: x264 precisa de `format=yuv420p` (senão sai High 4:2:2, que navegador não toca);
   quadro-chave a cada 2 s (corte preciso).
 - stderr do ffmpeg (0.3.9) vai para um pipe **sempre esvaziado** (`_ler_avisos`): um pipe cheio

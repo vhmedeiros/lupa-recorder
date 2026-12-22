@@ -667,6 +667,37 @@ async def test_link_novo_que_falha_mantem_o_ffmpeg_antigo_ate_dar_certo(tmp_path
     assert "SEGREDO" not in (situacao["ultimo_erro"] or "")
 
 
+async def test_troca_planejada_pede_de_novo_em_1s(tmp_path):
+    """0.3.41: na troca planejada o 2º pedido sai em 1 s; a parada comum continua esperando 5 s."""
+    import time
+
+    relogio, processos = RelogioFalso(), []
+
+    def fabrica():
+        processos.append(ProcessoQueSoVeOSegundoPedido())
+        return processos[-1]
+
+    sup = _supervisor(
+        source_overrides=FONTE_RENOVAVEL,
+        data_root=tmp_path,
+        launcher=LauncherFalso(fabrica),
+        agora=relogio.agora,
+        sleep=relogio.sleep,
+        watchdog_timeout_s=999999,
+        poll_interval_s=30.0,
+        resolver=ResolverFalso(urls=["http://fresco"]),
+        sigterm_grace_s=30.0,
+        segundo_pedido_grace_s=0.5,
+    )
+    inicio = time.monotonic()
+    resultado = await sup._ciclo(asyncio.Event())
+    gasto = time.monotonic() - inicio
+
+    assert resultado.motivo == MotivoParada.reinicio_planejado
+    assert processos[0].sinais == [signal.SIGTERM, signal.SIGTERM]
+    assert 0.9 <= gasto < 5
+
+
 async def test_proximo_ciclo_usa_o_link_ja_testado_sem_buscar_de_novo(tmp_path):
     relogio, processos = RelogioFalso(), []
     resolver = ResolverFalso(urls=["http://fresco"])
