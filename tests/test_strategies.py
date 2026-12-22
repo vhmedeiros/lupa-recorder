@@ -75,13 +75,16 @@ class TestYoutubeStrategy:
         estrategia = YoutubeStrategy(SourceConfig(**FONTE_TV_YOUTUBE))
         cmd = estrategia.build_input(ResolvedInput(urls=["https://video.url", "https://audio.url"]))
         assert cmd.count("-thread_queue_size") == 2
-        assert cmd.count("1024") == 2
+        assert cmd[cmd.index("https://video.url") - 2] == "1024"
+        assert cmd[cmd.index("https://audio.url") - 2] == "4096"  # o áudio espera o vídeo na fila
+        # 0.3.37: tempo real de cada entrada, senão o som sai adiantado (SBT, 22/12/2026)
+        assert cmd[0] == "-copyts"
         assert "https://video.url" in cmd
         assert "https://audio.url" in cmd
 
     def test_map_args_video_e_audio_de_inputs_diferentes(self):
         estrategia = YoutubeStrategy(SourceConfig(**FONTE_TV_YOUTUBE))
-        assert estrategia.map_args() == ["-map", "0:v:0", "-map", "1:a:0"]
+        assert estrategia.map_args() == ["-map", "0:v:0", "-map", "1:a:0", "-max_interleave_delta", "0"]
 
     def test_numero_errado_de_urls_levanta_erro(self):
         estrategia = YoutubeStrategy(SourceConfig(**FONTE_TV_YOUTUBE))
