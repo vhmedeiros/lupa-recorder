@@ -35,6 +35,12 @@ PAGINAS = {
     "/botao.html": """<button onclick="fetch('/live/master.m3u8')">Assistir ao vivo</button>""",
     "/login.html": '<form><input name="email"><input type="password" name="senha"></form>',
     "/vazia.html": "<p>sem player</p>",
+    # 0.3.36: rádio com o player num quadro (iframe) de outra página, com o botão só de ícone e sem
+    # tocar sozinho, como o da Monte Roraima (player.webradios.com.br, autoplay=0)
+    "/site-radio.html": '<h1>Rádio</h1><iframe src="/player-quadro.html"></iframe>',
+    "/player-quadro.html": """<audio id="som"></audio>
+        <button id="play" style="width:30px;height:30px" onclick="som.src='/radio/stream'; som.play()"></button>
+        <span onclick="som.src='/radio/stream'; som.play()">Ouvir agora</span>""",
     "/outro-padrao.html": "<script>fetch('/hls/canal/playlist.txt')</script>",
 }
 
@@ -167,3 +173,23 @@ def test_plano_b_da_radio_de_link_fixo_acha_o_audio_na_pagina(site, tmp_path):
     fonte = SourceConfig(id=2, slug="radio", kind="radio", protocol="http", url="http://servidor-velho.exemplo/live",
                          pagina_url=f"{site}/radio.html")
     assert capturar(fonte, espera_link_s=10, pasta_sessoes=tmp_path).url == f"{site}/radio/stream"
+
+
+def test_clique_por_seletor_css_dentro_do_quadro(site, tmp_path):
+    # 0.3.36: sem clique o player do quadro não toca; o botão não tem texto, só o seletor acha
+    with pytest.raises(LinkNaoEncontrado):
+        capturar(_fonte(site, "/site-radio.html", protocol="http"), espera_link_s=2, pasta_sessoes=tmp_path)
+    captura = capturar(_fonte(site, "/site-radio.html", protocol="http", cliques=["css:#nao-existe", "css:#play"]),
+                       espera_link_s=8, pasta_sessoes=tmp_path)
+    assert captura.url == f"{site}/radio/stream"
+    # o clique por texto também procura dentro do quadro
+    captura = capturar(_fonte(site, "/site-radio.html", protocol="http", cliques=["Ouvir agora"]),
+                       espera_link_s=8, pasta_sessoes=tmp_path)
+    assert captura.url == f"{site}/radio/stream"
+
+
+def test_plano_b_com_clique_no_player(site, tmp_path):
+    # link fixo + página + clique (0.3.36): o plano B toca o player do quadro antes de pegar o link
+    fonte = SourceConfig(id=3, slug="radio", kind="radio", protocol="http", url="http://servidor-velho.exemplo/live",
+                         pagina_url=f"{site}/site-radio.html", cliques=["css:#play"])
+    assert capturar(fonte, espera_link_s=8, pasta_sessoes=tmp_path).url == f"{site}/radio/stream"

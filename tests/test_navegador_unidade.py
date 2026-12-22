@@ -45,8 +45,18 @@ def test_canal_navegador_invalido(extra, trecho):
 
 
 def test_campos_do_navegador_fora_dele():
-    with pytest.raises(ValidationError, match="só valem com url_resolver=navegador"):
+    with pytest.raises(ValidationError, match="conta só vale com url_resolver=navegador"):
         SourceConfig(**BASE, url="https://x/a.m3u8", conta="globo-df")
+    with pytest.raises(ValidationError, match="conta só vale"):
+        SourceConfig(**BASE, url="https://x/a.m3u8", pagina_url="https://radio.exemplo", conta="globo-df")
+    with pytest.raises(ValidationError, match="ou com pagina_url"):
+        SourceConfig(**BASE, url="https://x/a.m3u8", cliques=["css:#play"])
+    with pytest.raises(ValidationError, match="ou com pagina_url"):
+        SourceConfig(**BASE, url="https://x/a.m3u8", padrao_link="/live")
+    # 0.3.36: cliques e padrão no plano B
+    s = SourceConfig(**BASE, url="https://x/a.m3u8", pagina_url="https://radio.exemplo", cliques=["css:#play"],
+                     padrao_link="/8556")
+    assert s.cliques == ["css:#play"] and s.padrao_link == "/8556"
     with pytest.raises(ValidationError, match="pagina_url só vale"):
         SourceConfig(**BASE, url="https://x", url_resolver="http_refresh", url_refresh_url="https://api",
                      pagina_url="https://radio")

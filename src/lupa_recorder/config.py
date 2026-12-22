@@ -297,7 +297,8 @@ class SourceConfig(BaseModel):
     cliques: list[str] = Field(
         default_factory=list,
         max_length=5,
-        description='Textos de botão a clicar antes do player tocar (ex.: "Aceitar", "Assistir").',
+        description='Botões a clicar antes do player tocar: o texto (ex.: "Aceitar") ou `css:<seletor>` '
+        "(ex.: `css:#play`, botão só com ícone). Procura também dentro de quadros (iframe).",
     )
 
     archive_profile: str = "copy"
@@ -406,8 +407,14 @@ class SourceConfig(BaseModel):
                 raise ValueError(
                     f"fonte {self.slug!r}: pagina_url só vale com url_resolver=navegador, ou static (plano B)."
                 )
-        if not navegador and (self.conta or self.padrao_link or self.cliques):
-            raise ValueError(f"fonte {self.slug!r}: conta, padrao_link e cliques só valem com url_resolver=navegador.")
+        if not navegador and self.conta:
+            raise ValueError(f"fonte {self.slug!r}: conta só vale com url_resolver=navegador.")
+        # 0.3.36: padrao_link e cliques valem também no plano B (link fixo com pagina_url)
+        if not navegador and not self.pagina_url and (self.padrao_link or self.cliques):
+            raise ValueError(
+                f"fonte {self.slug!r}: padrao_link e cliques só valem com url_resolver=navegador "
+                "ou com pagina_url (plano B)."
+            )
         if self.padrao_link:
             try:
                 re.compile(self.padrao_link)

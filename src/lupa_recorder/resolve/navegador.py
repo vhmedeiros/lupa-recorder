@@ -40,7 +40,8 @@ PASTA_SESSOES = Path("/var/lib/lupa-recorder/sessoes")
 
 ESPERA_LINK_S = 45.0
 ESPERA_PAGINA_S = 30.0
-ESPERA_CLIQUE_S = 5.0
+ESPERA_CLIQUE_S = 8.0
+PREFIXO_CSS = "css:"
 PADRAO_HLS = r"\.m3u8(\?|$)"
 PADRAO_AUDIO = r"(\.(mp3|aac|aacp|ogg|opus)(\?|$)|/stream(/|\?|$)|/;|/live(/|\?|$))"
 TIPOS_HLS = ("mpegurl",)
@@ -94,6 +95,34 @@ def pasta_da_conta(conta: str, raiz: Path | None = None) -> Path:
 
 def _bate(url: str, tipo: str, padrao: re.Pattern, tipos: tuple[str, ...]) -> bool:
     return bool(padrao.search(url)) or any(t in tipo for t in tipos)
+
+
+def _alvo(quadro, clique: str):
+    """`css:<seletor>` (0.3.36) = elemento pelo seletor CSS (botão só com ícone, `css:#play`); senão,
+    pelo texto do botão."""
+    if clique.startswith(PREFIXO_CSS):
+        return quadro.locator(clique[len(PREFIXO_CSS):].strip())
+    return quadro.get_by_text(clique)
+
+
+def _clicar(pagina, clique: str, espera_s: float = ESPERA_CLIQUE_S) -> bool:
+    """Clica no primeiro elemento que bater, na página **ou dentro de um quadro** (iframe, 0.3.36: o
+    player de muita rádio vem num quadro da empresa de streaming). O quadro pode carregar depois da
+    página: procura de novo até `espera_s`. Não achou: segue sem clicar (botão que não apareceu
+    desta vez, como o aviso de cookies já aceito)."""
+    limite = time.monotonic() + espera_s
+    while True:
+        for quadro in pagina.frames:
+            try:
+                alvo = _alvo(quadro, clique)
+                if alvo.count() > 0:
+                    alvo.first.click(timeout=3000)
+                    return True
+            except Exception:  # noqa: BLE001 - quadro que saiu no meio, seletor ruim, botão escondido
+                continue
+        if time.monotonic() >= limite:
+            return False
+        pagina.wait_for_timeout(250)
 
 
 def _cabecalhos(pedido) -> dict[str, str]:
@@ -173,11 +202,8 @@ def capturar(
                 pagina.goto(pagina_url, wait_until="domcontentloaded", timeout=ESPERA_PAGINA_S * 1000)
             except Exception as exc:
                 raise ResolveError(f"a página {onde} não abriu: {str(exc).splitlines()[0][:200]}") from exc
-            for texto in source.cliques:
-                try:
-                    pagina.get_by_text(texto).first.click(timeout=ESPERA_CLIQUE_S * 1000)
-                except Exception:  # noqa: BLE001 - botão que não apareceu desta vez: segue
-                    pass
+            for clique in source.cliques:
+                _clicar(pagina, clique)
 
             limite = time.monotonic() + espera_link_s
             escolhida = None

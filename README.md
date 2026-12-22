@@ -340,8 +340,8 @@ Com **Gerenciar pela Lupa** ligado, a Lupa escreve este arquivo. **Não o edite 
 | `url_refresh_url`, `url_refresh_json_path`, `refresh_interval_seconds` | —, `url`, `2400` | só `http_refresh` (o intervalo vale também no `navegador`) |
 | `pagina_url` | — | `navegador`: a página com o player (`url` não é preciso). `static`: página da rádio, plano B (0.3.35, seção 3) |
 | `conta` | — | `navegador`: perfil com login, em `/var/lib/lupa-recorder/sessoes/<conta>/` |
-| `padrao_link` | `\.m3u8` ou áudio | `navegador`: expressão do link procurado no tráfego |
-| `cliques` | — | `navegador`: até 5 textos de botão a clicar antes de o player tocar (`Aceitar`, `Assistir`) |
+| `padrao_link` | `\.m3u8` ou áudio | `navegador` e plano B (`static` com `pagina_url`, 0.3.36): expressão do link procurado no tráfego |
+| `cliques` | — | `navegador` e plano B (0.3.36): até 5 botões a clicar antes de o player tocar, pelo texto (`Aceitar`, `Assistir`) ou por seletor CSS com `css:` (`css:#play`, botão só de ícone). Procura também dentro de quadros (iframe) |
 | `archive_profile` | `copy` | `copy`; na placa, `x264-720p` ou `x264-480p` |
 | `tier` | `standard` | quantos dias guardar (seção 10) |
 | `segment_seconds` | `240` | tamanho do bloco; precisa dividir 3600 sem sobra |
@@ -626,6 +626,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.36 | Cliques por seletor CSS (`css:#play`) e dentro de quadros (iframe): o player de muita rádio vem num quadro da empresa de streaming, com o botão só de ícone e sem tocar sozinho (Monte Roraima). `cliques` e `padrao_link` valem também no plano B da rádio de link fixo | — |
 | 0.3.35 | Plano B da rádio que muda de servidor: canal de link fixo com `pagina_url`, 3 erros de endereço seguidos fazem o gravador achar o link novo na página (navegador), conferir que é a rádio ao vivo, gravar com ele e avisar a Lupa (`POST /api/recorders/me/fontes/<slug>/link`), que guarda o link anterior. Sem reinício a mais quando a config nova chega. Eventos `plano_b_*`. E4b do plano de renovação de link | — |
 | 0.3.34 | Resolvedor `navegador`: abre a página do player num Chromium sem tela e pega o link no tráfego de rede, com os cabeçalhos do pedido; perfil por conta (`sessoes/<conta>/`), um navegador por vez, cliques opcionais, `sessão expirada` quando a página pede senha. Validade lida do link (`exp`, `Expires`, `hdnts`, JWT) renova 30 min antes de vencer (vale também para `http_refresh`). Falha ao abrir a página espera 1, 2, 5 e 10 min. `probe --navegador`; checagem no `doctor`; Chromium instalado pela release. E4 do plano de renovação de link | — |
 | 0.3.33 | A troca de link que deu certo também vai para o journal (`link novo testado; trocando o ffmpeg`, evento `link_renovado`); antes só a falha aparecia | — |
