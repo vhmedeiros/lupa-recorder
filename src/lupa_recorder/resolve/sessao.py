@@ -17,7 +17,6 @@ o resolvedor `navegador` passa a usá-lo nas renovações.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import signal
@@ -61,6 +60,8 @@ def caminho_estado(conta: str, raiz: Path) -> Path:
 def trava_da_conta(conta: str, raiz: Path, *, esperar_s: float = 0.0) -> Iterator[None]:
     """Uso exclusivo do perfil da conta, entre processos (o serviço e o `sessao abrir` à mão). Sem esperar
     (`esperar_s=0`), ocupada → `ContaEmUso` na hora."""
+    import fcntl  # aqui, não no topo: o lupa-leitor (Windows) importa o núcleo e não tem fcntl
+
     raiz.mkdir(parents=True, exist_ok=True)
     fd = os.open(_caminho_trava(conta, raiz), os.O_RDWR | os.O_CREAT, 0o600)
     try:
