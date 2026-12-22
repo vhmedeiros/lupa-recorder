@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.39**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.40**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.39 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.40 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.16 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -631,6 +631,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.40 | Resolvedor `navegador`: o Chromium sem tela se apresenta como um Chrome comum (`User-Agent` sem `HeadlessChrome`). O Cloudflare da Band barrava o `HeadlessChrome` com a página "Just a moment...", e nenhum m3u8 aparecia | — |
 | 0.3.39 | Rota `/v1/audio`: o som sai em MPEG-TS, não mais em Matroska, que recusava o AAC do `.ts` ("Error parsing AAC extradata") — falhava em toda TV e rádio em AAC desde a 0.3.30, e a transcrição ao vivo baixava o bloco inteiro (~40 MB). O nome `.mka` da rota ficou. Teste com o ffmpeg de verdade, e ffmpeg no CI | — |
 | 0.3.38 | YouTube: vídeo e áudio de **uma** chamada ao yt-dlp e da mesma versão da live. O YouTube serve cada live em duas versões de lista, com o mesmo conteúdo e números de pedaço 7–8 abaixo numa delas, e cada chamada pega uma ao acaso; com vídeo e áudio de chamadas separadas, o `-copyts` da 0.3.37 alinhava marcas de versões diferentes e o som gravava ~35 s fora. O resolvedor confere que as duas listas terminam no mesmo pedaço e pede de novo se não (até 4 vezes; depois, erro e nova tentativa mais tarde) | — |
 | 0.3.37 | YouTube (e Dailymotion) com som e imagem sincronizados: `-copyts` nas duas entradas, `-max_interleave_delta 0` e fila de 4096 pacotes no áudio. O vídeo e o áudio vêm em listas HLS separadas, cada uma com a sua ponta ao vivo (no SBT, até 35 s de diferença), e o ffmpeg zerava o relógio de cada uma: o som saía adiantado. O primeiro bloco depois de cada partida guarda as marcas de tempo da emissora (os seguintes começam em ~1,4 s), e o áudio dele começa quando a lista de áudio começou | — |
