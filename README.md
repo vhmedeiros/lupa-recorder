@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.34**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.35**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.34 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.35 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.16 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -122,6 +122,14 @@ com a `pagina_url` do player. O gravador abre a página num Chromium sem tela, p
 antes de o link vencer, se a validade estiver no link; sempre testando antes de trocar. Um navegador
 por vez na máquina. Plano: [renovação de link](https://github.com/vhmedeiros/Lupa/blob/main/docs/gravacao-tv-radio/renovacao-de-link.md).
 
+**Rádio que muda de servidor** (0.3.35, plano B): canal de link fixo com a `pagina_url` da rádio. Se o
+link der **erro de endereço** (404, 410, 403, 401 ou servidor que não existe) 3 vezes seguidas, o
+gravador abre a página no navegador, pega o link do áudio, confere que é a rádio ao vivo (responde sem
+cabeçalhos, sem duração fixa, 20 s de áudio) e passa a gravar com ele. Com a Lupa gerenciando, avisa a
+Lupa, que troca o link do canal e guarda o anterior. Servidor que só não responde (queda passageira)
+não dispara nada. Procura que falhou espera 1 h; no máximo 3 trocas em 24 h. Link novo com token grava,
+mas não vira link fixo.
+
 **Cópia** guarda o sinal como veio e quase não usa processador. A placa HDMI entrega vídeo bruto, por
 isso precisa recomprimir.
 
@@ -223,7 +231,7 @@ sudo chmod 600 /var/lib/lupa-recorder/agent.toml
 ### 5.5 Instalar e ligar
 
 ```bash
-sudo lupa-recorder-install-release 0.3.34 ~/lupa-recorder
+sudo lupa-recorder-install-release 0.3.35 ~/lupa-recorder
 sudo -u lupa /opt/lupa-recorder/current/bin/lupa-recorder doctor
 sudo systemctl enable --now lupa-recorder
 sudo journalctl -u lupa-recorder -f
@@ -330,7 +338,7 @@ Com **Gerenciar pela Lupa** ligado, a Lupa escreve este arquivo. **Não o edite 
 | `url_resolver` | `static` | `static` (link fixo), `yt_dlp` (YouTube), `http_refresh` (link que muda, por uma API) ou `navegador` (link que só sai da página, 0.3.34) |
 | `quality_profile` | — | qualidade do YouTube, por exemplo `480p` |
 | `url_refresh_url`, `url_refresh_json_path`, `refresh_interval_seconds` | —, `url`, `2400` | só `http_refresh` (o intervalo vale também no `navegador`) |
-| `pagina_url` | — | `navegador`: a página com o player (`url` não é preciso). `static`: página da rádio, plano B (a procura chega numa versão nova) |
+| `pagina_url` | — | `navegador`: a página com o player (`url` não é preciso). `static`: página da rádio, plano B (0.3.35, seção 3) |
 | `conta` | — | `navegador`: perfil com login, em `/var/lib/lupa-recorder/sessoes/<conta>/` |
 | `padrao_link` | `\.m3u8` ou áudio | `navegador`: expressão do link procurado no tráfego |
 | `cliques` | — | `navegador`: até 5 textos de botão a clicar antes de o player tocar (`Aceitar`, `Assistir`) |
@@ -497,6 +505,9 @@ Todos os números: [`bench.md`](bench.md).
 | Canal `navegador`: `sessão expirada` (0.3.34) | o site pediu login de novo | refazer o login da conta no gravador (login remoto, E5 do plano) |
 | Canal `navegador`: `nenhum m3u8 apareceu` | o player não tocou sem um clique, ou o link tem outra cara | `probe --navegador` com `--clique` ou `--padrao` |
 | `doctor`: navegador ❌ | o Chromium não abre (biblioteca faltando, travas do serviço) | ver `/tmp/lupa-recorder-chromium.log` da instalação; reinstalar a release |
+| Evento `plano_b_trocou` (0.3.35) | a rádio mudou de servidor e o gravador achou o link novo na página | ouvir o canal; se for o áudio errado, **Voltar ao link anterior** na tela do canal |
+| Evento `plano_b_falhou` | a página não deu um link que sirva (anúncio, mesmo link, página fora) | o gravador tenta o link antigo e procura de novo em 1 h; trocar o link à mão |
+| Evento `plano_b_esgotado` | já houve 3 trocas em 24 h | conferir a rádio e a página; algo está errado |
 | TV do YouTube parou | live trocou de endereço, ou yt-dlp velho | usar `/@canal/live`; atualizar |
 | YouTube: "live event will begin" | a live não começou | esperado |
 | `placa ... não existe` | solta ou em outra porta USB | recolocar; conferir `ls /dev/v4l/by-path/` |
@@ -615,6 +626,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.35 | Plano B da rádio que muda de servidor: canal de link fixo com `pagina_url`, 3 erros de endereço seguidos fazem o gravador achar o link novo na página (navegador), conferir que é a rádio ao vivo, gravar com ele e avisar a Lupa (`POST /api/recorders/me/fontes/<slug>/link`), que guarda o link anterior. Sem reinício a mais quando a config nova chega. Eventos `plano_b_*`. E4b do plano de renovação de link | — |
 | 0.3.34 | Resolvedor `navegador`: abre a página do player num Chromium sem tela e pega o link no tráfego de rede, com os cabeçalhos do pedido; perfil por conta (`sessoes/<conta>/`), um navegador por vez, cliques opcionais, `sessão expirada` quando a página pede senha. Validade lida do link (`exp`, `Expires`, `hdnts`, JWT) renova 30 min antes de vencer (vale também para `http_refresh`). Falha ao abrir a página espera 1, 2, 5 e 10 min. `probe --navegador`; checagem no `doctor`; Chromium instalado pela release. E4 do plano de renovação de link | — |
 | 0.3.33 | A troca de link que deu certo também vai para o journal (`link novo testado; trocando o ffmpeg`, evento `link_renovado`); antes só a falha aparecia | — |
 | 0.3.32 | Troca segura do link renovável (YouTube, `http_refresh`): no reinício planejado, o link novo é buscado e **testado com o ffmpeg antigo ainda gravando**; só se responder o ffmpeg troca. Se falhar, o antigo segue e a busca volta em 1, 2, 5 e depois a cada 10 min (evento `renovacao_falhou`). Cabeçalhos do link (`User-Agent`, `Referer`, outros) chegam ao ffmpeg nas origens `hls` e `http`. Situação do link no heartbeat (`link`: renovado em, próxima, falhas, último erro, sem o link). E3 do plano de renovação de link | — |

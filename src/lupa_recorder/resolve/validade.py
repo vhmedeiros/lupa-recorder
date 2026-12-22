@@ -63,3 +63,23 @@ def ler_validade(url: str) -> float | None:
     if e := _exp_do_jwt(partes.path):
         achados.append(e)
     return min(achados) if achados else None
+
+
+# ── link com cara de token (0.3.35, E4b) ──
+# ESPELHO de `Lupa/src/apps/recorders/services/links.py` (`parece_token`): a Lupa recusa (422) gravar
+# como link fixo o que tiver cara de token, porque ele vence. Mudou lá, mude aqui.
+PARAMETROS_DE_TOKEN = {
+    "token", "tok", "exp", "expires", "expire", "expira", "expiry", "signature", "sig", "hdnts", "hdntl",
+    "auth", "auth_key", "authkey", "wmsauthsign", "jwt", "policy", "key-pair-id", "x-amz-signature",
+    "x-amz-credential", "hash", "nimblesessionid", "sessionid", "session", "secure",
+}
+_JWT_INTEIRO = re.compile(r"[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
+_CAMINHO_TOKEN = re.compile(r"/(expire|expires|token|hdnts)[/=]", re.IGNORECASE)
+
+
+def parece_token(url: str) -> bool:
+    partes = urlsplit(url or "")
+    for chave, valor in parse_qsl(partes.query, keep_blank_values=True):
+        if chave.lower() in PARAMETROS_DE_TOKEN or _JWT_INTEIRO.search(valor):
+            return True
+    return bool(_CAMINHO_TOKEN.search(partes.path) or _JWT_INTEIRO.search(partes.path))
