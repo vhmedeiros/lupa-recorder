@@ -12,6 +12,21 @@ class YoutubeStrategy(SourceStrategy):
 
     Restart planejado a cada 3h fica no supervisor (não aqui) — a estratégia só monta o
     comando, não decide quando reiniciar.
+
+    **Sincronia (0.3.37, 22/12/2026):** o vídeo e o áudio são duas listas HLS, e cada uma tem a
+    sua ponta ao vivo: no SBT, a do vídeo chegou a estar 35 s atrás da do áudio, e o ffmpeg ainda
+    abre uma entrada depois da outra. Sem `-copyts`, o ffmpeg zera o relógio de **cada** entrada no
+    primeiro pedaço que ela leu, e o som saía adiantado do tamanho dessa diferença (o operador viu
+    "o áudio bem à frente"). As duas listas usam o mesmo relógio (é o que o HLS manda: no áudio, a
+    marca `transportStreamTimestamp` do ID3; no fMP4 do Dailymotion, o `tfdt`), então `-copyts`
+    mantém o tempo real de cada pacote e a sincronia vem dele. O bloco continua começando perto
+    de zero: o `reset_timestamps` do acervo desconta o mesmo início das duas trilhas.
+    - `-max_interleave_delta 0`: o áudio chega adiantado e fica na fila até o vídeo alcançar; com
+      o padrão (10 s) o ffmpeg desistia de esperar e gravava o som no bloco errado.
+    - Fila do áudio de 4096 pacotes (~87 s de AAC): enquanto espera o vídeo, a entrada do áudio
+      continua lendo; com a fila cheia ela pararia e perderia pedaços que saem da lista.
+    Testado com pedaços reais do SBT (TS + AAC com ID3) e do CNT (fMP4): o áudio que entrou 10 s
+    depois sai 10 s depois, e não colado ao início do vídeo.
     """
 
     def build_input(self, resolved: ResolvedInput) -> list[str]:
@@ -21,15 +36,16 @@ class YoutubeStrategy(SourceStrategy):
             )
         url_video, url_audio = resolved.urls
         return [
+            "-copyts",
             "-thread_queue_size",
             "1024",
             "-i",
             url_video,
             "-thread_queue_size",
-            "1024",
+            "4096",
             "-i",
             url_audio,
         ]
 
     def map_args(self) -> list[str]:
-        return ["-map", "0:v:0", "-map", "1:a:0"]
+        return ["-map", "0:v:0", "-map", "1:a:0", "-max_interleave_delta", "0"]

@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.36)
+## Mapa do código (0.3.37)
 
 | Módulo | Papel |
 |---|---|
@@ -86,6 +86,9 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
   do m3u8. Nos testes, importe `testar_link` com apelido (`as checar_link`): com o nome `test*`, o
   pytest o coleta como teste.
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
+- YouTube/Dailymotion = duas entradas (vídeo e áudio) com pontas ao vivo diferentes (0.3.37): **sempre**
+  `-copyts` (sem ele o ffmpeg zera cada entrada no 1º pedaço lido e o som sai adiantado, até 35 s no
+  SBT) e `-max_interleave_delta 0`. Não troque por `-start_at_zero`: ele zera cada entrada de novo.
 - Listas compartilhadas com o GC/miniaturas são mutadas **no lugar** pelo gerente (os laços
   releem a cada ciclo) — não troque por cópias. Foi uma cópia da partida que fez TV criada com o
   gravador ligado ser indexada como rádio (até 0.3.22). `slugs_tv` = todas as TVs (índice de
