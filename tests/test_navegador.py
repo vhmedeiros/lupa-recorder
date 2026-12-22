@@ -123,6 +123,9 @@ def test_tv_pega_a_playlist_principal_com_os_cabecalhos(site, tmp_path):
     assert captura.url == f"{site}/live/master.m3u8?exp={EXPIRA}"
     assert captura.headers["referer"] == f"{site}/tv.html"
     assert "user-agent" in captura.headers and "cookie" not in captura.headers
+    # o Cloudflare barra "HeadlessChrome" (Band): o navegador se apresenta como um Chrome comum
+    assert "HeadlessChrome" not in captura.headers["user-agent"]
+    assert "Chrome/" in captura.headers["user-agent"]
     # o link capturado passa no mesmo teste da troca segura (com os cabeçalhos; sem eles, 403)
     checar_link(ResolvedInput(urls=[captura.url], headers=captura.headers), fonte)
     with pytest.raises(ResolveError, match="403"):

@@ -14,6 +14,9 @@ com token).
   ffmpeg e para o teste do link (`ResolvedInput.headers`): muitos CDNs recusam o link sem eles.
 - **Sessão expirada:** nenhum link apareceu e a página mostra um campo de senha → `SessaoExpirada`
   (`codigo="sessao_expirada"`), para a Lupa pedir o login de novo.
+- **Identidade (0.3.40):** o Chromium sem tela se apresenta como `HeadlessChrome`, e o Cloudflare
+  (Band) devolve a barreira "Just a moment...". O contexto usa o `User-Agent` do próprio Chromium com
+  `HeadlessChrome` trocado por `Chrome` (`_identidade`, lida uma vez por processo).
 - Mensagens de erro **sem link** (só o servidor), como manda a regra do `sem_links`.
 
 O Chromium vem da release (`playwright install --with-deps --only-shell chromium`, em
@@ -55,6 +58,7 @@ ARGS_CHROMIUM = [
 ]
 
 _FILA = threading.Lock()
+_IDENTIDADE: str | None = None
 
 
 class SessaoExpirada(ResolveError):
@@ -153,6 +157,27 @@ def _pede_login(pagina) -> bool:
         return False
 
 
+def chrome_comum(ua: str) -> str:
+    """O `User-Agent` do Chromium sem tela, como o de um Chrome comum."""
+    return ua.replace("HeadlessChrome", "Chrome")
+
+
+def _identidade(p) -> str | None:
+    """`User-Agent` do Chromium desta release, sem o `HeadlessChrome`. Lido uma vez (abre um navegador
+    vazio por ~1 s). Falhou: `None`, e o contexto fica com o padrão."""
+    global _IDENTIDADE
+    if _IDENTIDADE is None:
+        try:
+            navegador = p.chromium.launch(headless=True, args=ARGS_CHROMIUM)
+            try:
+                _IDENTIDADE = chrome_comum(navegador.new_page().evaluate("navigator.userAgent"))
+            finally:
+                navegador.close()
+        except Exception:  # noqa: BLE001
+            return None
+    return _IDENTIDADE
+
+
 def capturar(
     source: SourceConfig,
     *,
@@ -177,14 +202,16 @@ def capturar(
 
     with _FILA, abrir() as p:
         navegador = None
+        ua = _identidade(p)
+        opcoes = {"user_agent": ua} if ua else {}
         try:
             if source.conta:
                 contexto = p.chromium.launch_persistent_context(
-                    str(pasta_da_conta(source.conta, pasta_sessoes)), headless=True, args=ARGS_CHROMIUM
+                    str(pasta_da_conta(source.conta, pasta_sessoes)), headless=True, args=ARGS_CHROMIUM, **opcoes
                 )
             else:
                 navegador = p.chromium.launch(headless=True, args=ARGS_CHROMIUM)
-                contexto = navegador.new_context()
+                contexto = navegador.new_context(**opcoes)
         except Exception as exc:
             raise ResolveError(f"não consegui abrir o navegador: {str(exc).splitlines()[0][:200]}") from exc
         try:

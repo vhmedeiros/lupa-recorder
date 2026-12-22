@@ -173,3 +173,11 @@ def test_caminho_do_chromium_so_com_a_pasta_da_release(monkeypatch, tmp_path):
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", "/outro")
     navegador.preparar_ambiente()
     assert os.environ["PLAYWRIGHT_BROWSERS_PATH"] == "/outro"  # o do serviço manda
+
+
+def test_chrome_comum():
+    from lupa_recorder.resolve.navegador import chrome_comum
+
+    ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36"
+    assert chrome_comum(ua) == ua.replace("HeadlessChrome/", "Chrome/")
+    assert chrome_comum("Chrome/140") == "Chrome/140"
