@@ -190,6 +190,19 @@ def test_cli_estado(tmp_path, capsys):
 
 # ── Chromium de verdade ──
 
+def _avaliar(porta: int, expressao: str):
+    """Roda `expressao` na aba pela depuração remota (como o DevTools do `chrome://inspect` faria)."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        navegador = p.chromium.connect_over_cdp(f"http://127.0.0.1:{porta}")
+        try:
+            pagina = next(pg for c in navegador.contexts for pg in c.pages)
+            return pagina.evaluate(expressao)
+        finally:
+            navegador.close()
+
+
 def test_abrir_de_verdade_expoe_depuracao_so_local_e_trava_a_conta(tmp_path):
     from test_navegador import _chromium_disponivel
 
@@ -212,6 +225,8 @@ def test_abrir_de_verdade_expoe_depuracao_so_local_e_trava_a_conta(tmp_path):
                 visto["versao"] = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{porta}/json/version").read())
                 visto["alvos"] = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{porta}/json/list").read())
                 visto["estado"] = sessao.ler_estado("globo-df", tmp_path)
+                visto["pagina"] = _avaliar(porta, "({webdriver: navigator.webdriver, ua: navigator.userAgent, "
+                                                  "idioma: navigator.language})")
                 try:
                     with trava_da_conta("globo-df", tmp_path):
                         visto["trava"] = "livre"
@@ -227,6 +242,11 @@ def test_abrir_de_verdade_expoe_depuracao_so_local_e_trava_a_conta(tmp_path):
                  avisar=avisos.append, esperar_trava_s=0)
     t.join()
     assert "Browser" in visto["versao"]
+    # 0.3.43: a página não vê marca de automação nem "Headless" (o reCAPTCHA da Globo pedia o desafio sem
+    # parar); no CI só há o shell, e o completo é conferido quando existe
+    assert visto["pagina"]["webdriver"] is False
+    assert "Headless" not in visto["pagina"]["ua"]
+    assert visto["pagina"]["idioma"].startswith("pt")
     assert any(a["type"] == "page" and a.get("webSocketDebuggerUrl") for a in visto["alvos"])
     assert visto["estado"].aberta and visto["estado"].porta == porta
     assert visto["trava"] == "ocupada"

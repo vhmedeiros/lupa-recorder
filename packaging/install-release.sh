@@ -105,9 +105,11 @@ fi
 # bibliotecas do sistema que ele usa (apt). Fica em $OPT/navegador, fora da release: as versões
 # convivem em pastas próprias. Falhar aqui não impede a instalação: só os canais navegador param
 # (o `doctor` acusa).
+# 0.3.43: o Chromium completo também (não só o `--only-shell`): o login remoto (`sessao abrir`) usa o
+# completo, que o reCAPTCHA da Globo não trata como robô a cada clique. O resolvedor segue no shell.
 echo "== Chromium (canais url_resolver=navegador) =="
 mkdir -p "$OPT/navegador"
-if PLAYWRIGHT_BROWSERS_PATH="$OPT/navegador" "$DESTINO/bin/playwright" install --with-deps --only-shell chromium \
+if PLAYWRIGHT_BROWSERS_PATH="$OPT/navegador" "$DESTINO/bin/playwright" install --with-deps chromium \
     > /tmp/lupa-recorder-chromium.log 2>&1; then
   echo "  ok ($(du -sh "$OPT/navegador" | cut -f1) em $OPT/navegador)"
 else
