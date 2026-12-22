@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import http.client
 import json
+import shutil
+import subprocess
 import threading
 from datetime import date
 from urllib.parse import urljoin
+
+import pytest
 
 from lupa_recorder.http.app import ESCOPO_AO_VIVO, encerrar_servidores, iniciar_servidores
 from lupa_recorder.http.auth import assinar_url, query_escopo_assinada
@@ -407,11 +411,32 @@ def test_audio_do_bloco_sem_o_video(servidor, monkeypatch):
     status, headers, corpo = _req(servidor, "GET", _audio_url(servidor))
 
     assert status == 200 and corpo == b"MKA-AUDIO"
-    assert headers["content-type"] == "audio/x-matroska"
+    assert headers["content-type"] == "video/mp2t"
+    assert cmd_formato(pedidos[0]) == "mpegts"  # 0.3.39: o Matroska recusa o AAC do .ts
     cmd = pedidos[0]
     assert cmd[cmd.index("-map") + 1] == "0:a:0" and "-vn" in cmd
     assert cmd[cmd.index("-c") + 1] == "copy"  # sem recodificar: o mesmo som, a mesma hora
     assert cmd[cmd.index("-i") + 1].endswith(".ts")
+
+
+def cmd_formato(cmd):
+    return cmd[cmd.index("-f") + 1]
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="sem ffmpeg nesta máquina")
+@pytest.mark.parametrize("codec", ["aac", "mp2"])
+def test_extrair_audio_de_verdade_de_um_ts_de_tv(tmp_path, monkeypatch, codec):
+    # o defeito da 0.3.30 a 0.3.38 passava nos testes com subprocesso falso: aqui, o ffmpeg de verdade
+    from lupa_recorder.http import audio
+
+    bloco = tmp_path / "120000.ts"
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10",
+                    "-f", "lavfi", "-i", "sine=f=440:sample_rate=44100", "-t", "3", "-c:v", "mpeg2video",
+                    "-c:a", codec, "-f", "mpegts", str(bloco)], check=True)
+    monkeypatch.setattr(audio, "localizar", lambda nome: shutil.which(nome))
+    dados, erro = audio.extrair_audio(bloco)
+    assert erro == "" and len(dados) > 10_000
+    assert dados[0] == 0x47  # MPEG-TS
 
 
 def test_audio_de_bloco_sem_som_da_404(servidor, monkeypatch):

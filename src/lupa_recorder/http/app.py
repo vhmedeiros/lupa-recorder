@@ -490,7 +490,7 @@ class _HandlerHttp(BaseHTTPRequestHandler):
         return alvo if alvo is not None and alvo.is_file() else None
 
     def _rota_audio(self, slug: str, data_iso: str, chave: str) -> None:
-        from lupa_recorder.http.audio import SEM_AUDIO, extrair_audio
+        from lupa_recorder.http.audio import SEM_AUDIO, TIPO_AUDIO, extrair_audio
 
         arquivo = self._arquivo_do_bloco(slug, data_iso, chave)
         if arquivo is None:
@@ -501,7 +501,7 @@ class _HandlerHttp(BaseHTTPRequestHandler):
         if erro:
             logger.warning("áudio de %s/%s/%s falhou: %s", slug, data_iso, chave, erro)
             return self._erro(500, "não consegui tirar o áudio do bloco")
-        self._corpo(dados, "audio/x-matroska")
+        self._corpo(dados, TIPO_AUDIO)
 
     def _rota_thumbs(self, slug: str, resto: str, query_bruta: str) -> None:
         if slug not in self.ctx.slugs:
