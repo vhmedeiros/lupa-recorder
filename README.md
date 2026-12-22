@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.40**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.41**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.40 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.41 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.16 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -631,6 +631,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.41 | Troca planejada do link (YouTube a cada 3 h, renovação): o 2º pedido de parada ao ffmpeg antigo sai em 1 s, não em 5 s. O buraco medido no campo era de 3 a 12 s por troca, 5 s deles esperando esse pedido. A parada comum (serviço, watchdog) continua com 5 s | — |
 | 0.3.40 | Resolvedor `navegador`: o Chromium sem tela se apresenta como um Chrome comum (`User-Agent` sem `HeadlessChrome`). O Cloudflare da Band barrava o `HeadlessChrome` com a página "Just a moment...", e nenhum m3u8 aparecia | — |
 | 0.3.39 | Rota `/v1/audio`: o som sai em MPEG-TS, não mais em Matroska, que recusava o AAC do `.ts` ("Error parsing AAC extradata") — falhava em toda TV e rádio em AAC desde a 0.3.30, e a transcrição ao vivo baixava o bloco inteiro (~40 MB). O nome `.mka` da rota ficou. Teste com o ffmpeg de verdade, e ffmpeg no CI | — |
 | 0.3.38 | YouTube: vídeo e áudio de **uma** chamada ao yt-dlp e da mesma versão da live. O YouTube serve cada live em duas versões de lista, com o mesmo conteúdo e números de pedaço 7–8 abaixo numa delas, e cada chamada pega uma ao acaso; com vídeo e áudio de chamadas separadas, o `-copyts` da 0.3.37 alinhava marcas de versões diferentes e o som gravava ~35 s fora. O resolvedor confere que as duas listas terminam no mesmo pedaço e pede de novo se não (até 4 vezes; depois, erro e nova tentativa mais tarde) | — |

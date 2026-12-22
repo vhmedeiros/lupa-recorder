@@ -68,6 +68,10 @@ SIGTERM_GRACE_S = 5.0  # achado de campo (Bloomberg): SIGTERM sozinho não basta
 # pedaços de 10 s, isso leva até ~10 s (Docker, 04/12/2026: até 6,2 s). O 2º pedido corta a espera, e
 # ele sai na hora. Nada se perde: desde a 0.3.6 cada pacote já está gravado (`flush_packets=1`).
 SEGUNDO_PEDIDO_GRACE_S = 3.0
+# Troca planejada (0.3.41): o link novo já está testado e o ffmpeg antigo vai sair de qualquer jeito, então
+# o 2º pedido sai em 1 s, não em 5 s. Medido no campo (22/12/2026, E3): a espera de 5 s era a maior parte
+# do buraco de 3 a 12 s de programa a cada troca. A parada comum (serviço, watchdog) segue com 5 s.
+PRIMEIRO_PEDIDO_TROCA_S = 1.0
 YOUTUBE_RESTART_INTERVAL_S = 3 * 3600  # ajuste 2026-08-28 — metade da janela medida (~6h)
 # 0.3.34: link com validade legível (resolve/validade.py) renova 30 min antes de vencer, nunca em
 # menos de 5 min (link que já chega quase vencido não pode virar renovação sem fim).
@@ -631,7 +635,7 @@ class SourceSupervisor:
                     # 0.3.33: o sucesso também fica no journal e no catálogo (antes, só a falha
                     # aparecia, e não dava para conferir se a troca aconteceu). Não conta como problema.
                     self._evento("link_renovado", "link novo testado; trocando o ffmpeg", nivel=logging.INFO)
-                    await self._matar(processo)
+                    await self._matar(processo, primeiro_grace_s=min(PRIMEIRO_PEDIDO_TROCA_S, self.sigterm_grace_s))
                     return MotivoParada.reinicio_planejado
                 # sem o link: o erro do resolvedor ou do teste pode trazer o token (0.3.20: nunca no log)
                 texto = sem_links(str(erro).strip().splitlines()[-1])[:300] if str(erro).strip() else type(erro).__name__
@@ -668,12 +672,13 @@ class SourceSupervisor:
                 if not tarefa.done():
                     tarefa.cancel()
 
-    async def _matar(self, processo: ProcessoAsync) -> None:
+    async def _matar(self, processo: ProcessoAsync, *, primeiro_grace_s: float | None = None) -> None:
         if processo.returncode is not None:
             return
+        espera = self.sigterm_grace_s if primeiro_grace_s is None else primeiro_grace_s
         try:
             processo.send_signal(signal.SIGTERM)
-            await asyncio.wait_for(processo.wait(), timeout=self.sigterm_grace_s)
+            await asyncio.wait_for(processo.wait(), timeout=espera)
         except ProcessLookupError:
             return  # morreu sozinho entre a checagem e o sinal
         except TimeoutError:
@@ -682,7 +687,7 @@ class SourceSupervisor:
             return
         # Achado de campo 04/12/2026 (tv-camara, HLS): o 1º pedido só é visto quando chega o
         # próximo dado. O 2º corta a espera.
-        logger.info("fonte %s: o ffmpeg não parou em %.0f s; pedindo de novo", self.source.slug, self.sigterm_grace_s)
+        logger.info("fonte %s: o ffmpeg não parou em %.0f s; pedindo de novo", self.source.slug, espera)
         try:
             processo.send_signal(signal.SIGTERM)
             await asyncio.wait_for(processo.wait(), timeout=self.segundo_pedido_grace_s)
