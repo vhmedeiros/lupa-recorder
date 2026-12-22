@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.38)
+## Mapa do código (0.3.39)
 
 | Módulo | Papel |
 |---|---|
@@ -92,6 +92,8 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
   da mesma live, com números de pedaço (e marcas de tempo) 35–40 s diferentes, e cada chamada pega
   uma ao acaso. Vídeo de uma versão e áudio da outra = som 35 s fora, mesmo com `-copyts`. Nunca
   volte a resolver vídeo e áudio em chamadas separadas.
+- Rota só de áudio (0.3.39): saída **MPEG-TS**, nunca Matroska — o Matroska recusa o AAC que vem do `.ts`
+  (toda TV). Passou 9 versões quebrada porque o teste fingia o ffmpeg; o teste agora roda o de verdade.
 - Listas compartilhadas com o GC/miniaturas são mutadas **no lugar** pelo gerente (os laços
   releem a cada ciclo) — não troque por cópias. Foi uma cópia da partida que fez TV criada com o
   gravador ligado ser indexada como rádio (até 0.3.22). `slugs_tv` = todas as TVs (índice de

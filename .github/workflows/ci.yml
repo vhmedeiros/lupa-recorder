@@ -31,6 +31,11 @@ jobs:
       - name: Chromium (testes do resolvedor navegador)
         run: uv run playwright install --with-deps --only-shell chromium
 
+      # 0.3.39: o ffmpeg de verdade, para os testes que não podem usar subprocesso falso (a rota só de
+      # áudio passou 9 versões quebrada com AAC porque o teste fingia o ffmpeg).
+      - name: ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+
       - name: Pytest
         run: uv run pytest -q
         env:
