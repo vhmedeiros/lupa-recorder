@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.42**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.43**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.42 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.43 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.16 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -415,6 +415,10 @@ quando a Lupa avisar `sessao_expirada`:
 5. Feche com Ctrl+C no gravador (ou `sessao fechar <conta>`; fecha sozinho em 15 min). A renovação
    seguinte já usa o login; teste com `$LR probe --navegador "<página>" --conta <conta>`.
 
+Use o login da própria plataforma (e-mail e senha da Conta Globo). **"Entrar com Google" não funciona**:
+o Google recusa navegador controlado remotamente ("This browser or app may not be secure"). Conta
+criada pelo Google não tem senha da Globo: crie uma em "Esqueci minha senha" e atualize na Lupa.
+
 Enquanto a sessão está aberta, as renovações dessa conta esperam e o canal segue com o link atual.
 A depuração só escuta em 127.0.0.1: sem o túnel SSH, nada fica exposto. O perfil
 (`/var/lib/lupa-recorder/sessoes/<conta>/`) guarda o login: nunca copie nem mande em diagnóstico.
@@ -649,6 +653,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.43 | Login remoto com o **Chromium completo** (sem tela, modo novo) em vez do *headless shell*, sem as marcas de automação (`navigator.webdriver`), em português e no fuso de Brasília: o reCAPTCHA da Conta Globo pedia o desafio sem parar e não chegava à senha. A release passa a instalar o Chromium completo também (~360 MB). Estado da sessão gravado antes de o navegador abrir | — |
 | 0.3.42 | Login remoto (E5): `sessao abrir|fechar|estado <conta>` abre o perfil da conta num Chromium sem tela com depuração remota só em 127.0.0.1; pelo túnel SSH e o `chrome://inspect` do PC, a pessoa faz o login à mão. Fecha sozinho em 15 min. Enquanto está aberto, as renovações da conta esperam (trava `flock` por conta, erro `sessao_aberta`) e o canal segue gravando com o link atual | — |
 | 0.3.41 | Troca planejada do link (YouTube a cada 3 h, renovação): o 2º pedido de parada ao ffmpeg antigo sai em 1 s, não em 5 s. O buraco medido no campo era de 3 a 12 s por troca, 5 s deles esperando esse pedido. A parada comum (serviço, watchdog) continua com 5 s | — |
 | 0.3.40 | Resolvedor `navegador`: o Chromium sem tela se apresenta como um Chrome comum (`User-Agent` sem `HeadlessChrome`). O Cloudflare da Band barrava o `HeadlessChrome` com a página "Just a moment...", e nenhum m3u8 aparecia | — |

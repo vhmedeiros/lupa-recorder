@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.42)
+## Mapa do código (0.3.43)
 
 | Módulo | Papel |
 |---|---|
@@ -94,6 +94,10 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
   (`sessoes/<conta>.trava`), porque o serviço e o `sessao abrir` são processos diferentes: um `Lock` do
   Python não serve. Os sinais (`signal.signal`) do `abrir` só funcionam na thread principal; nos testes,
   rode o `abrir` nela e olhe de outra thread.
+  A sessão usa o **Chromium completo** (`channel="chromium"`, 0.3.43) sem `--enable-automation` e com
+  `AutomationControlled` desligado: no *headless shell* (sem plugins, sem `window.chrome`,
+  `navigator.webdriver` verdadeiro) o reCAPTCHA da Globo repetia o desafio sem fim. "Entrar com Google"
+  não tem saída: o Google recusa qualquer navegador automatizado.
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - YouTube/Dailymotion = duas entradas (vídeo e áudio) (0.3.37): **sempre** `-copyts` e
   `-max_interleave_delta 0`. Não troque por `-start_at_zero`: ele zera cada entrada de novo.

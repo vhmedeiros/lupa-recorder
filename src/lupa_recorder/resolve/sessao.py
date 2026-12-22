@@ -10,6 +10,10 @@ o resolvedor `navegador` passa a usá-lo nas renovações.
   novo em 1, 2, 5 e 10 min (o ffmpeg antigo segue gravando). O `abrir` espera uma renovação em curso.
 - **Fecha sozinho** em `DURACAO_S` (15 min), com `sessao fechar`, Ctrl+C ou SIGTERM.
 - **Só em 127.0.0.1**: nada sai da máquina sem o túnel SSH (que já passa pela Tailscale).
+- **Chromium completo** (0.3.43), não o *headless shell* do resolvedor: o shell não tem plugins nem
+  `window.chrome`, e o reCAPTCHA da Conta Globo pedia o desafio de novo a cada vez, sem chegar à
+  senha. Também sem as marcas de automação do Playwright (`navigator.webdriver`, `--enable-automation`),
+  em português e no fuso de Brasília. Sem o completo instalado, cai no shell com um aviso.
 - O arquivo `<conta>.sessao.json` diz que há uma sessão aberta (processo e hora de fechar): é o que o
   `fechar` e o `estado` leem. Nada de cookie ou senha sai daqui.
 """
@@ -32,6 +36,10 @@ PORTA_PADRAO = 9222
 DURACAO_S = 15 * 60
 ESPERA_TRAVA_S = 120.0  # uma renovação em curso leva até ~80 s (página + espera do link)
 ESPERA_FECHAR_S = 15.0
+# o que deixa o Chromium da sessão parecido com um Chrome comum (ver docstring)
+ARGS_SEM_AUTOMACAO = ["--disable-blink-features=AutomationControlled"]
+IGNORAR_ARGS_PADRAO = ["--enable-automation"]
+OPCOES_PESSOA = {"locale": "pt-BR", "timezone_id": "America/Sao_Paulo"}
 
 
 class ContaEmUso(ResolveError):
@@ -172,17 +180,28 @@ def abrir(
             avisar("▸ Esperando a conta ficar livre (uma renovação pode estar em curso)…")
         with trava_da_conta(conta, raiz, esperar_s=esperar_trava_s), abrir_playwright() as p:
             ua = _identidade(p)
-            contexto = p.chromium.launch_persistent_context(
-                str(pasta_da_conta(conta, raiz)),
-                headless=True,
-                args=[*ARGS_CHROMIUM, f"--remote-debugging-port={porta}", "--remote-debugging-address=127.0.0.1"],
+            opcoes = {
+                "headless": True,
+                "args": [*ARGS_CHROMIUM, *ARGS_SEM_AUTOMACAO,
+                         f"--remote-debugging-port={porta}", "--remote-debugging-address=127.0.0.1"],
+                "ignore_default_args": IGNORAR_ARGS_PADRAO,
+                **OPCOES_PESSOA,
                 **({"user_agent": ua} if ua else {}),
-            )
+            }
+            perfil = str(pasta_da_conta(conta, raiz))
+            # o estado vai antes do navegador: com a porta aberta, o `sessao estado` já diz "aberta"
             estado = caminho_estado(conta, raiz)
             fecha_em = time.time() + duracao_s
+            contexto = None
             try:
                 estado.write_text(json.dumps({"pid": os.getpid(), "fecha_em": fecha_em, "porta": porta}))
                 estado.chmod(0o600)
+                try:
+                    contexto = p.chromium.launch_persistent_context(perfil, channel="chromium", **opcoes)
+                except Exception as exc:  # noqa: BLE001 - release sem o Chromium completo
+                    avisar(f"  ⚠️ Chromium completo indisponível ({str(exc).splitlines()[0][:100]}); usando o "
+                           "sem tela, que o captcha pode recusar. Reinstale a release.")
+                    contexto = p.chromium.launch_persistent_context(perfil, **opcoes)
                 fechou = {"sim": False}
                 contexto.on("close", lambda *_: fechou.update(sim=True))
                 pagina = contexto.pages[0] if contexto.pages else contexto.new_page()
@@ -208,8 +227,9 @@ def abrir(
                 avisar(f"▸ Fechando a sessão ({parar['motivo'] or 'navegador fechado'})")
             finally:
                 estado.unlink(missing_ok=True)
-                with contextlib.suppress(Exception):
-                    contexto.close()
+                if contexto is not None:
+                    with contextlib.suppress(Exception):
+                        contexto.close()
     finally:
         for s, h in anteriores.items():
             signal.signal(s, h)
