@@ -17,6 +17,9 @@ com token).
 - **Identidade (0.3.40):** o Chromium sem tela se apresenta como `HeadlessChrome`, e o Cloudflare
   (Band) devolve a barreira "Just a moment...". O contexto usa o `User-Agent` do próprio Chromium com
   `HeadlessChrome` trocado por `Chrome` (`_identidade`, lida uma vez por processo).
+- **Canal com conta (0.3.44):** abre o perfil no **Chromium completo** sem tela e sem marcas de
+  automação (`abrir_perfil`), o mesmo navegador do login remoto. No *headless shell*, a Globo logada
+  não tocava o ao vivo (nenhum m3u8) mesmo com o login feito. Sem o completo, cai no shell.
 - **Login remoto (0.3.42):** com conta, a captura pega a trava da conta (`sessao.trava_da_conta`) sem
   esperar. Com o `sessao abrir` em curso, falha com `sessao_aberta` e a renovação tenta de novo depois.
 - Mensagens de erro **sem link** (só o servidor), como manda a regra do `sem_links`.
@@ -53,6 +56,8 @@ PADRAO_HLS = r"\.m3u8(\?|$)"
 PADRAO_AUDIO = r"(\.(mp3|aac|aacp|ogg|opus)(\?|$)|/stream(/|\?|$)|/;|/live(/|\?|$))"
 TIPOS_HLS = ("mpegurl",)
 TIPOS_AUDIO = ("audio/", "application/ogg")
+# 0.3.44: o que passou de vídeo/áudio quando o link não aparece (só extensão e servidor, nunca o link)
+PADRAO_MIDIA = re.compile(r"\.(m3u8|mpd|m4s|ts|mp4|aac|mp3)(\?|$)", re.IGNORECASE)
 CABECALHOS_REPASSADOS = ("user-agent", "referer", "origin", "cookie")
 ARGS_CHROMIUM = [
     "--mute-audio",
@@ -60,6 +65,12 @@ ARGS_CHROMIUM = [
     "--disable-dev-shm-usage",
     "--no-first-run",
 ]
+
+# o que deixa o Chromium parecido com um Chrome comum (0.3.43 no login remoto; 0.3.44 também na renovação
+# de canal com conta): sem `navigator.webdriver` nem `--enable-automation`, em português e no fuso de Brasília
+ARGS_SEM_AUTOMACAO = ["--disable-blink-features=AutomationControlled"]
+IGNORAR_ARGS_PADRAO = ["--enable-automation"]
+OPCOES_PESSOA = {"locale": "pt-BR", "timezone_id": "America/Sao_Paulo"}
 
 _FILA = threading.Lock()
 _IDENTIDADE: str | None = None
@@ -154,6 +165,18 @@ def _escolher(candidatos: list, hls: bool):
     return (principais or [r for r, _ in validos] or [None])[0]
 
 
+def resumo_midia(urls: list[str], limite: int = 4) -> str:
+    """`3 .mpd (a.globo.com), 12 .m4s (b.globo.com)`: para o erro dizer o que o player pediu."""
+    contagem: dict[tuple[str, str], int] = {}
+    for url in urls:
+        achado = PADRAO_MIDIA.search(urlsplit(url).path + "?")
+        if achado:
+            chave = (achado.group(1).lower(), servidor(url))
+            contagem[chave] = contagem.get(chave, 0) + 1
+    itens = sorted(contagem.items(), key=lambda item: -item[1])[:limite]
+    return ", ".join(f"{n} .{ext} ({host})" for (ext, host), n in itens)
+
+
 def _pede_login(pagina) -> bool:
     try:
         return pagina.locator("input[type=password]").count() > 0
@@ -180,6 +203,25 @@ def _identidade(p) -> str | None:
         except Exception:  # noqa: BLE001
             return None
     return _IDENTIDADE
+
+
+def abrir_perfil(p, perfil: str, *, args: list[str] | None = None, ua: str | None = None, avisar=None):
+    """Perfil de conta no Chromium completo, como um Chrome comum (login remoto e renovação usam o mesmo
+    navegador: a sessão da plataforma não estranha a troca). Sem o completo instalado, cai no shell."""
+    opcoes = {
+        "headless": True,
+        "args": [*ARGS_CHROMIUM, *ARGS_SEM_AUTOMACAO, *(args or [])],
+        "ignore_default_args": IGNORAR_ARGS_PADRAO,
+        **OPCOES_PESSOA,
+        **({"user_agent": ua} if ua else {}),
+    }
+    try:
+        return p.chromium.launch_persistent_context(perfil, channel="chromium", **opcoes)
+    except Exception as exc:  # noqa: BLE001 - release sem o Chromium completo
+        if avisar:
+            avisar(f"  ⚠️ Chromium completo indisponível ({str(exc).splitlines()[0][:100]}); usando o sem tela, "
+                   "que o site pode recusar. Reinstale a release.")
+        return p.chromium.launch_persistent_context(perfil, **opcoes)
 
 
 def capturar(
@@ -213,9 +255,7 @@ def capturar(
         opcoes = {"user_agent": ua} if ua else {}
         try:
             if source.conta:
-                contexto = p.chromium.launch_persistent_context(
-                    str(pasta_da_conta(source.conta, pasta_sessoes)), headless=True, args=ARGS_CHROMIUM, **opcoes
-                )
+                contexto = abrir_perfil(p, str(pasta_da_conta(source.conta, pasta_sessoes)), ua=ua)
             else:
                 navegador = p.chromium.launch(headless=True, args=ARGS_CHROMIUM)
                 contexto = navegador.new_context(**opcoes)
@@ -223,8 +263,11 @@ def capturar(
             raise ResolveError(f"não consegui abrir o navegador: {str(exc).splitlines()[0][:200]}") from exc
         try:
             candidatos: list = []
+            vistos_midia: list[str] = []
 
             def ao_responder(resposta) -> None:
+                if len(vistos_midia) < 500:
+                    vistos_midia.append(resposta.url)
                 if resposta.status < 400 and _bate(
                     resposta.url, (resposta.headers.get("content-type") or "").lower(), padrao, tipos
                 ):
@@ -258,9 +301,11 @@ def capturar(
                         )
                     raise SessaoExpirada(f"a página {onde} pede login; cadastre uma conta para este canal")
                 tipo = "m3u8" if hls else "stream de áudio"
+                midia = resumo_midia(vistos_midia)
                 raise LinkNaoEncontrado(
                     f"nenhum {tipo} apareceu em {espera_link_s:.0f} s na página {onde} "
                     "(o player não tocou, ou o padrão do link não bate)"
+                    + (f"; o player pediu: {midia}" if midia else "; nenhum pedido de vídeo ou áudio")
                 )
             return Captura(url=escolhida.url, headers=_cabecalhos(escolhida.request))
         finally:

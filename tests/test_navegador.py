@@ -41,6 +41,8 @@ PAGINAS = {
     "/player-quadro.html": """<audio id="som"></audio>
         <button id="play" style="width:30px;height:30px" onclick="som.src='/radio/stream'; som.play()"></button>
         <span onclick="som.src='/radio/stream'; som.play()">Ouvir agora</span>""",
+    # 0.3.44: o player só toca para quem não parece robô (como a Globo logada)
+    "/robo.html": "<script>fetch('/live/master.m3u8?wd=' + navigator.webdriver + '&idioma=' + navigator.language)</script>",
     "/outro-padrao.html": "<script>fetch('/hls/canal/playlist.txt')</script>",
 }
 
@@ -151,6 +153,12 @@ def test_padrao_do_canal(site, tmp_path):
     captura = capturar(_fonte(site, "/outro-padrao.html", padrao_link=r"/hls/canal/"), espera_link_s=5,
                        pasta_sessoes=tmp_path)
     assert captura.url.endswith("/hls/canal/playlist.txt")
+
+
+def test_canal_com_conta_nao_parece_robo(site, tmp_path):
+    captura = capturar(_fonte(site, "/robo.html", conta="globo-df"), pasta_sessoes=tmp_path)
+    assert "wd=false" in captura.url and "idioma=pt" in captura.url
+    assert "HeadlessChrome" not in captura.headers["user-agent"]
 
 
 def test_login_vira_sessao_expirada_e_perfil_da_conta_fica_guardado(site, tmp_path):

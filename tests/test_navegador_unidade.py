@@ -184,3 +184,13 @@ def test_chrome_comum():
     ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36"
     assert chrome_comum(ua) == ua.replace("HeadlessChrome/", "Chrome/")
     assert chrome_comum("Chrome/140") == "Chrome/140"
+
+
+def test_resumo_midia_so_extensao_e_servidor():
+    from lupa_recorder.resolve.navegador import resumo_midia
+
+    urls = ["https://a.globo.com/x/manifest.mpd?token=SEGREDO"] + [f"https://b.globo.com/s/{i}.m4s" for i in range(3)]
+    urls += ["https://a.globo.com/player.js", "https://c.exemplo/pagina.html"]
+    texto = resumo_midia(urls)
+    assert texto == "3 .m4s (b.globo.com), 1 .mpd (a.globo.com)"
+    assert "SEGREDO" not in texto and resumo_midia([]) == ""
