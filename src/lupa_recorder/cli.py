@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -126,6 +127,14 @@ def _montar_parser() -> argparse.ArgumentParser:
     for dvb in sorted(COMANDOS_DVB):
         sub.add_parser(dvb, help="DVB — indisponível até a placa existir (GRV-01).")
 
+    p_sessao = sub.add_parser("sessao", help="Login remoto de uma conta (navegador): abrir, fechar, estado.")
+    p_sessao.add_argument("acao", choices=["abrir", "fechar", "estado"])
+    p_sessao.add_argument("conta", help="Identificador da conta na Lupa (ex.: globo-df).")
+    p_sessao.add_argument("--url", help="Página a abrir. Padrão: a página do ao vivo de um canal com esta conta.")
+    p_sessao.add_argument("--porta", type=int, default=9222, help="Porta da depuração remota (só 127.0.0.1).")
+    p_sessao.add_argument("--minutos", type=int, default=15, help="Fecha sozinho depois disso.")
+    p_sessao.add_argument("--channels", default="channels.yaml")
+
     p_probe = sub.add_parser("probe", help="Testa uma URL de fonte e sugere o cadastro em channels.yaml.")
     p_probe.add_argument("url")
     p_probe.add_argument("--dvb", action="store_true", help="Reservado — DVB ainda não suportado (GRV-01).")
@@ -143,6 +152,71 @@ def _montar_parser() -> argparse.ArgumentParser:
     p_probe.add_argument("--clique", action="append", default=[], help="Com --navegador: texto do botão a clicar, ou css:<seletor> (ex.: css:#play).")
 
     return parser
+
+
+def _url_da_conta(args: argparse.Namespace, conta: str) -> str | None:
+    """A página do ao vivo do primeiro canal que usa a conta (channels.yaml), para o `sessao abrir`."""
+    try:
+        canais, _erros = carregar_canais_tolerante(_resolver_caminho_config(args.channels))
+    except ConfigError:
+        return None
+    for fonte in canais.sources:
+        if fonte.conta == conta and fonte.pagina_url:
+            return fonte.pagina_url
+    return None
+
+
+def _comando_sessao(args: argparse.Namespace, *, raiz: Path | None = None, abrir=None) -> int:
+    """`sessao abrir|fechar|estado <conta>` (0.3.42, E5): login remoto pelo `chrome://inspect`."""
+    from lupa_recorder.resolve import sessao
+    from lupa_recorder.resolve.base import ResolveError
+    from lupa_recorder.resolve.navegador import PASTA_SESSOES
+
+    raiz = raiz or PASTA_SESSOES
+    conta = args.conta
+    if not re.fullmatch(r"[a-z0-9-]{1,64}", conta):
+        print("Erro: a conta é o identificador dela na Lupa (minúsculas, números e hífen).", file=sys.stderr)
+        return 1
+
+    if args.acao == "estado":
+        e = sessao.ler_estado(conta, raiz)
+        if e.aberta:
+            fecha = time.strftime("%H:%M", time.localtime(e.fecha_em)) if e.fecha_em else "?"
+            print(f"{conta}: sessão ABERTA (processo {e.pid}, porta {e.porta}, fecha às {fecha}); "
+                  "renovações desta conta em pausa")
+        else:
+            print(f"{conta}: sessão fechada")
+        if e.perfil_existe and e.perfil_usado_em:
+            print(f"  perfil usado pela última vez em {time.strftime('%d/%m %H:%M', time.localtime(e.perfil_usado_em))}")
+        elif not e.perfil_existe:
+            print("  perfil ainda não existe: faça o primeiro login com `sessao abrir`")
+        return 0
+
+    if args.acao == "fechar":
+        if sessao.fechar(conta, raiz):
+            print(f"{conta}: sessão fechada. A próxima tentativa de renovação já usa o login.")
+        else:
+            print(f"{conta}: não havia sessão aberta.")
+        return 0
+
+    url = args.url or _url_da_conta(args, conta)
+    if not url:
+        print(f"  (nenhum canal com a conta {conta} tem página do ao vivo; a aba abre vazia, use --url)")
+    print(f"""\
+▸ Login remoto da conta {conta}
+  1. No seu PC, abra o túnel (deixe o terminal aberto):
+       ssh -L {args.porta}:127.0.0.1:{args.porta} {os.environ.get("SUDO_USER") or "<usuário>"}@<este gravador>
+  2. No Chrome do seu PC: chrome://inspect → Configure… → localhost:{args.porta}
+     A aba aparece em "Remote Target": clique em inspect e faça o login na tela.
+  3. Terminou: Ctrl+C aqui, ou `lupa-recorder sessao fechar {conta}`. Fecha sozinho em {args.minutos} min.
+""")
+    try:
+        (abrir or sessao.abrir)(conta, url or "", raiz, porta=args.porta, duracao_s=args.minutos * 60)
+    except ResolveError as exc:
+        print(f"Erro: {exc}", file=sys.stderr)
+        return 1
+    print(f"{conta}: sessão fechada. A próxima tentativa de renovação já usa o login.")
+    return 0
 
 
 def _comando_probe(args: argparse.Namespace) -> int:
@@ -607,6 +681,7 @@ def main(argv: list[str] | None = None) -> int:
 
     comandos = {
         "probe": _comando_probe,
+        "sessao": _comando_sessao,
         "doctor": _comando_doctor,
         "run": _comando_run,
         "status": _comando_status,

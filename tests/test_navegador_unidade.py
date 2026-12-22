@@ -163,7 +163,10 @@ def test_probe_navegador_erros(capsys):
 def test_caminho_do_chromium_so_com_a_pasta_da_release(monkeypatch, tmp_path):
     from lupa_recorder.resolve import navegador
 
-    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+    # setenv antes do delenv: assim o monkeypatch lembra o valor de antes e o devolve no fim (sem isso, a
+    # pasta temporária ficava na variável e o Chromium dos testes seguintes sumia)
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", "x")
+    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH")
     monkeypatch.setattr(navegador, "PASTA_NAVEGADOR", tmp_path / "nao-existe")
     navegador.preparar_ambiente()
     assert "PLAYWRIGHT_BROWSERS_PATH" not in os.environ  # dev e CI: o padrão do Playwright

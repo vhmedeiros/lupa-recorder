@@ -17,6 +17,8 @@ com token).
 - **Identidade (0.3.40):** o Chromium sem tela se apresenta como `HeadlessChrome`, e o Cloudflare
   (Band) devolve a barreira "Just a moment...". O contexto usa o `User-Agent` do próprio Chromium com
   `HeadlessChrome` trocado por `Chrome` (`_identidade`, lida uma vez por processo).
+- **Login remoto (0.3.42):** com conta, a captura pega a trava da conta (`sessao.trava_da_conta`) sem
+  esperar. Com o `sessao abrir` em curso, falha com `sessao_aberta` e a renovação tenta de novo depois.
 - Mensagens de erro **sem link** (só o servidor), como manda a regra do `sem_links`.
 
 O Chromium vem da release (`playwright install --with-deps --only-shell chromium`, em
@@ -26,6 +28,7 @@ O Chromium vem da release (`playwright install --with-deps --only-shell chromium
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import threading
@@ -36,6 +39,7 @@ from urllib.parse import urlsplit
 
 from lupa_recorder.config import Protocol, SourceConfig
 from lupa_recorder.resolve.base import ResolvedInput, ResolveError
+from lupa_recorder.resolve.sessao import trava_da_conta
 from lupa_recorder.resolve.validade import ler_validade
 
 PASTA_NAVEGADOR = Path("/opt/lupa-recorder/navegador")
@@ -200,7 +204,10 @@ def capturar(
     pagina_url = source.pagina_url or ""
     onde = servidor(pagina_url)
 
-    with _FILA, abrir() as p:
+    trava = (
+        trava_da_conta(source.conta, pasta_sessoes or PASTA_SESSOES) if source.conta else contextlib.nullcontext()
+    )
+    with _FILA, trava, abrir() as p:
         navegador = None
         ua = _identidade(p)
         opcoes = {"user_agent": ua} if ua else {}

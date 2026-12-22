@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.41)
+## Mapa do código (0.3.42)
 
 | Módulo | Papel |
 |---|---|
@@ -39,7 +39,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
 | `retention/gc.py` | Limpeza por prazo (tier) e por pressão de disco. Disco do sistema (0.3.13): apaga miniaturas, do dia mais antigo para o mais novo, nunca as de hoje nem o catálogo. Eventos e registros `purged` saem do catálogo depois de 30 dias (0.3.24) |
 | `thumbs/*` | Miniaturas (sprites + VTT) dos canais de TV. A hora vira sprite 10 min depois de acabar (`FECHAR_HORA_APOS_S`, 0.3.22); o dia de ontem é terminado até a hora 23 fechar (marca `.fechado`) |
 | `http/*` | Servidor local `:8383` (127.0.0.1 + Tailscale): playlist do dia, blocos, só o áudio do bloco (`audio.py`, 0.3.30, transcrição ao vivo), resumo do dia, miniaturas, ao vivo; `auth.py` = assinatura HMAC (escopo `v1\n{fonte}\n{dia}\n{expira}`) |
-| `resolve/*` | Como obter o link: `static`, `ytdlp` (só aceita `live_status=is_live`, 0.3.31), `http_refresh`, `navegador` (0.3.34: Chromium sem tela pelo Playwright, pega o link no tráfego; um por vez, `_FILA`; perfil por conta em `/var/lib/lupa-recorder/sessoes/`; `SessaoExpirada`; 0.3.36: cliques por texto ou `css:<seletor>`, em todos os quadros da página). `validade.py` lê quando o link vence (renovação 30 min antes). O "a cada N" do `http_refresh` é reinício planejado no supervisor (0.3.27), como o do YouTube. `ResolvedInput.headers` (0.3.32) vira `-user_agent`/`-referer`/`-headers` no `hls` e no `http` (`strategies/base.args_cabecalhos`). `teste_link.py`: o GET que aprova o link novo antes da troca |
+| `resolve/*` | Como obter o link: `static`, `ytdlp` (só aceita `live_status=is_live`, 0.3.31), `http_refresh`, `navegador` (0.3.34: Chromium sem tela pelo Playwright, pega o link no tráfego; um por vez, `_FILA`; perfil por conta em `/var/lib/lupa-recorder/sessoes/`; `SessaoExpirada`; 0.3.36: cliques por texto ou `css:<seletor>`, em todos os quadros da página). `sessao.py` (0.3.42, E5): login remoto (`sessao abrir|fechar|estado`), depuração em 127.0.0.1 para o `chrome://inspect`; trava `flock` por conta entre o serviço e o comando (`sessao_aberta`). `validade.py` lê quando o link vence (renovação 30 min antes). O "a cada N" do `http_refresh` é reinício planejado no supervisor (0.3.27), como o do YouTube. `ResolvedInput.headers` (0.3.32) vira `-user_agent`/`-referer`/`-headers` no `hls` e no `http` (`strategies/base.args_cabecalhos`). `teste_link.py`: o GET que aprova o link novo antes da troca |
 | `sync/heartbeat.py` | `POST /api/recorders/me/heartbeat` a cada 60 s (versões, discos, relógio, estado + config de cada canal, versão de config aplicada/erro) |
 | `sync/saude.py` | Saúde no heartbeat (0.3.8): processador, memória, espaço, último `doctor` e problemas de cada canal em 24 h; 0.3.9: defeitos (90% do bloco, 3 blocos seguidos) e o último aviso do ffmpeg. **Nunca manda link**: `sem_links` deixa só esquema e servidor |
 | `sync/config_remota.py` | `GET /api/recorders/me/config?desde=` a cada 30 s → valida **canal por canal** (`config.validar_canais`, 0.3.12: o errado fica como estava ou de fora, o erro vai no heartbeat), regrava o `channels.yaml` (cópia do anterior em `.anterior`, sem instante sem arquivo), aplica a diferença |
@@ -90,6 +90,10 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
 - `navegador` e o `User-Agent` (0.3.40): o Chromium sem tela diz `HeadlessChrome`, e o Cloudflare (Band)
   responde com a barreira "Just a moment...". O contexto usa o UA do próprio Chromium com `Chrome` no
   lugar (`_identidade`). Não fixe um UA escrito à mão: fica velho quando o Chromium da release muda.
+- Login remoto (0.3.42): o perfil da conta não pode abrir em dois Chromium. A trava é `flock` num arquivo
+  (`sessoes/<conta>.trava`), porque o serviço e o `sessao abrir` são processos diferentes: um `Lock` do
+  Python não serve. Os sinais (`signal.signal`) do `abrir` só funcionam na thread principal; nos testes,
+  rode o `abrir` nela e olhe de outra thread.
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - YouTube/Dailymotion = duas entradas (vídeo e áudio) (0.3.37): **sempre** `-copyts` e
   `-max_interleave_delta 0`. Não troque por `-start_at_zero`: ele zera cada entrada de novo.
