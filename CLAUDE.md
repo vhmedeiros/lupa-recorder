@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.44)
+## Mapa do código (0.3.45)
 
 | Módulo | Papel |
 |---|---|
@@ -99,6 +99,10 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
   `navigator.webdriver` verdadeiro) o reCAPTCHA da Globo repetia o desafio sem fim. "Entrar com Google"
   não tem saída: o Google recusa qualquer navegador automatizado. Desde a 0.3.44 a renovação de canal
   **com conta** abre o perfil no mesmo navegador (`navegador.abrir_perfil`); sem conta, segue o shell.
+- HLS com várias variantes (0.3.45): `-map 0:v:0` grava a **primeira** da playlist, na ordem do site (a
+  Globo lista 360p primeiro). Com `quality_profile`, `resolve/variante.py` escolhe o programa e a
+  estratégia mapeia `0:p:N` (`map_args_do_link`). O teste com o ffmpeg de verdade
+  (`tests/test_variante.py`) é a contraprova: com subprocesso falso, o defeito não aparece.
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - YouTube/Dailymotion = duas entradas (vídeo e áudio) (0.3.37): **sempre** `-copyts` e
   `-max_interleave_delta 0`. Não troque por `-start_at_zero`: ele zera cada entrada de novo.

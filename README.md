@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.44**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.45**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.44 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.45 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.16 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -653,6 +653,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.45 | **Qualidade do canal HLS**: com `quality_profile` (ex.: `720p`), o gravador lê a playlist principal e grava a maior variante até essa altura (`-map 0:p:N:v:0`; o ffmpeg só baixa essa). Sem o campo, a primeira variante, como antes. A Globo DF lista a de 360p primeiro e gravava em 360p | — |
 | 0.3.44 | Renovação de canal **com conta** no mesmo navegador do login remoto (Chromium completo, sem marcas de automação, pt-BR): com a Globo logada, o *headless shell* não via nenhum m3u8. Canal sem conta segue no shell. O erro "nenhum m3u8" diz o que o player pediu (extensão e servidor, ex.: `.mpd`), nunca o link | — |
 | 0.3.43 | Login remoto com o **Chromium completo** (sem tela, modo novo) em vez do *headless shell*, sem as marcas de automação (`navigator.webdriver`), em português e no fuso de Brasília: o reCAPTCHA da Conta Globo pedia o desafio sem parar e não chegava à senha. A release passa a instalar o Chromium completo também (~360 MB). Estado da sessão gravado antes de o navegador abrir | — |
 | 0.3.42 | Login remoto (E5): `sessao abrir|fechar|estado <conta>` abre o perfil da conta num Chromium sem tela com depuração remota só em 127.0.0.1; pelo túnel SSH e o `chrome://inspect` do PC, a pessoa faz o login à mão. Fecha sozinho em 15 min. Enquanto está aberto, as renovações da conta esperam (trava `flock` por conta, erro `sessao_aberta`) e o canal segue gravando com o link atual | — |
