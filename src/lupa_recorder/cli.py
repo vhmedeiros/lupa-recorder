@@ -140,7 +140,7 @@ def _montar_parser() -> argparse.ArgumentParser:
                          help="Com --navegador: hls (m3u8, TV) ou http (áudio, rádio).")
     p_probe.add_argument("--conta", help="Com --navegador: slug da conta (perfil com login).")
     p_probe.add_argument("--padrao", help="Com --navegador: expressão do link procurado.")
-    p_probe.add_argument("--clique", action="append", default=[], help="Com --navegador: texto de botão a clicar.")
+    p_probe.add_argument("--clique", action="append", default=[], help="Com --navegador: texto do botão a clicar, ou css:<seletor> (ex.: css:#play).")
 
     return parser
 
