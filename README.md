@@ -27,7 +27,7 @@ Este repositório tem **dois programas**:
 6. [Atualizar e voltar versão](#6-atualizar-e-voltar-versão)
 7. [Configuração](#7-configuração)
 8. [Cadastrar e mudar canais](#8-cadastrar-e-mudar-canais)
-9. [Operação do dia a dia](#9-operação-do-dia-a-dia)
+9. [Operação do dia a dia](#9-operação-do-dia-a-dia) — guia de todos os comandos: [`docs/comandos.md`](docs/comandos.md)
 10. [Espaço em disco e limpeza](#10-espaço-em-disco-e-limpeza)
 11. [Corte de clipes](#11-corte-de-clipes)
 12. [Capacidade](#12-capacidade)
@@ -382,6 +382,8 @@ servidor do link achado, os cabeçalhos repassados, quando ele vence e se respon
 ```
 
 ## 9. Operação do dia a dia
+
+> Todos os comandos, com as opções e como ler a saída: **[`docs/comandos.md`](docs/comandos.md)**.
 
 Para encurtar os comandos: `LR=/opt/lupa-recorder/current/bin/lupa-recorder`
 
