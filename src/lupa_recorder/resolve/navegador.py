@@ -49,6 +49,9 @@ PASTA_NAVEGADOR = Path("/opt/lupa-recorder/navegador")
 PASTA_SESSOES = Path("/var/lib/lupa-recorder/sessoes")
 
 ESPERA_LINK_S = 45.0
+# 0.3.46: o Globoplay passa um anúncio (.mp4) antes do ao vivo, às vezes mais longo que os 45 s. Se o
+# player pediu vídeo ou áudio nesse tempo e o m3u8 não veio, espera mais isto, uma vez só.
+ESPERA_ANUNCIO_S = 60.0
 ESPERA_PAGINA_S = 30.0
 ESPERA_CLIQUE_S = 8.0
 PREFIXO_CSS = "css:"
@@ -228,6 +231,7 @@ def capturar(
     source: SourceConfig,
     *,
     espera_link_s: float = ESPERA_LINK_S,
+    espera_anuncio_s: float = ESPERA_ANUNCIO_S,
     pasta_sessoes: Path | None = None,
     abrir=None,
 ) -> Captura:
@@ -283,9 +287,18 @@ def capturar(
                 _clicar(pagina, clique)
 
             limite = time.monotonic() + espera_link_s
+            esperou_s = espera_link_s
+            prorrogou = False
             escolhida = None
             vistos = 0
-            while time.monotonic() < limite:
+            while True:
+                if time.monotonic() >= limite:
+                    if prorrogou or not espera_anuncio_s or not resumo_midia(vistos_midia):
+                        break
+                    # o player está tocando algo (o anúncio) e o ao vivo ainda não veio: mais um tempo
+                    prorrogou = True
+                    limite += espera_anuncio_s
+                    esperou_s += espera_anuncio_s
                 pagina.wait_for_timeout(500)
                 if len(candidatos) > vistos:
                     vistos = len(candidatos)
@@ -303,7 +316,7 @@ def capturar(
                 tipo = "m3u8" if hls else "stream de áudio"
                 midia = resumo_midia(vistos_midia)
                 raise LinkNaoEncontrado(
-                    f"nenhum {tipo} apareceu em {espera_link_s:.0f} s na página {onde} "
+                    f"nenhum {tipo} apareceu em {esperou_s:.0f} s na página {onde} "
                     "(o player não tocou, ou o padrão do link não bate)"
                     + (f"; o player pediu: {midia}" if midia else "; nenhum pedido de vídeo ou áudio")
                 )

@@ -24,7 +24,7 @@ decisões e histórico de versões. O resumo deste repo está logo abaixo.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.45)
+## Mapa do código (0.3.46)
 
 | Módulo | Papel |
 |---|---|
@@ -103,6 +103,10 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
   Globo lista 360p primeiro). Com `quality_profile`, `resolve/variante.py` escolhe o programa e a
   estratégia mapeia `0:p:N` (`map_args_do_link`). O teste com o ffmpeg de verdade
   (`tests/test_variante.py`) é a contraprova: com subprocesso falso, o defeito não aparece.
+- Anúncio antes do ao vivo (0.3.46): o Globoplay toca um `.mp4` antes do m3u8, às vezes por mais de 45 s.
+  O `capturar` prorroga a espera **uma** vez (`ESPERA_ANUNCIO_S`) só se o player já pediu mídia; página
+  sem pedido nenhum não ganha tempo. Canal parado sem link tenta de novo em 15 s; a renovação em segundo
+  plano (o ffmpeg antigo grava) não muda: segue `ESPERAS_RENOVACAO_S`.
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - YouTube/Dailymotion = duas entradas (vídeo e áudio) (0.3.37): **sempre** `-copyts` e
   `-max_interleave_delta 0`. Não troque por `-start_at_zero`: ele zera cada entrada de novo.
