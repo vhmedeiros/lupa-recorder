@@ -16,6 +16,9 @@ o documento-mestre da gravação de TV/rádio (01/12/2026): este agente, o Estú
 Gravadores numa leitura só — arquitetura, fluxo ponta a ponta, roteiros de operação, diagnóstico,
 decisões e histórico de versões. O resumo deste repo está logo abaixo.
 
+**Comandos** (todos os subcomandos, opções, journal, instalação, `sign-url.py`, leitor): [`docs/comandos.md`](docs/comandos.md).
+Mudou um comando ou uma opção? Atualize esse guia no mesmo PR.
+
 ## Dois produtos neste repo
 
 - **`lupa-recorder`** (`src/lupa_recorder/`): o gravador (Linux), mapa abaixo.
