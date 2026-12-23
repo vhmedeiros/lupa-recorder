@@ -82,6 +82,10 @@ TEMPO_SAUDAVEL_PRA_RESETAR_BACKOFF_S = 300.0
 # novo é buscado e testado com o ffmpeg antigo ainda gravando; só se der certo o ffmpeg é trocado.
 # Se falhar, o antigo segue e a busca é refeita depois destas esperas (a última se repete).
 ESPERAS_RENOVACAO_S = (60.0, 120.0, 300.0, 600.0)
+# 0.3.46: canal parado cuja página não deu o link (anúncio comprido, player lento) tenta de novo em 15 s
+# na 1ª falha, e só depois segue a escada (60, 120…): cada minuto ali é um minuto sem gravar. Sessão
+# expirada e conta em uso seguem a escada desde o início.
+ESPERA_CURTA_NAVEGADOR_S = 15.0
 # Plano B da rádio (0.3.35): a procura do link novo na página (Chromium + 20 s de áudio) tem este teto.
 PRAZO_PLANO_B_S = 240.0
 # Busca + teste juntos: o yt-dlp leva até 2 × 30 s, o teste até 15 s por link.
@@ -555,11 +559,15 @@ class SourceSupervisor:
 
     def _espera_do_navegador(self) -> float:
         """0.3.34: a página que não deu o link não é aberta de novo em segundos (cada vez é um Chromium e
-        um acesso ao site): segue a escada da renovação, pelas falhas seguidas."""
+        um acesso ao site): segue a escada da renovação, pelas falhas seguidas. 0.3.46: sem link na página
+        (não é login), a 1ª repetição sai antes (`ESPERA_CURTA_NAVEGADOR_S`)."""
         if self.source.url_resolver != UrlResolver.navegador or self.situacao_link is None:
             return 0.0
         falhas = max(self.situacao_link.falhas_seguidas, 1)
-        return ESPERAS_RENOVACAO_S[min(falhas, len(ESPERAS_RENOVACAO_S)) - 1]
+        escada = ESPERAS_RENOVACAO_S
+        if self.situacao_link.ultimo_erro_codigo == "link_nao_encontrado":
+            escada = (ESPERA_CURTA_NAVEGADOR_S, *ESPERAS_RENOVACAO_S)
+        return escada[min(falhas, len(escada)) - 1]
 
     def _intervalo_renovacao(self, agora: float) -> float:
         """`refresh_interval_seconds` (com o deslocamento por canal), ou 30 min antes de o link vencer,

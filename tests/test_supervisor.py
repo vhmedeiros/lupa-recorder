@@ -816,3 +816,25 @@ async def test_navegador_que_falha_espera_a_escada_e_manda_o_codigo(tmp_path):
     assert esperas[:2] == [60.0, 120.0]  # não abre o Chromium de novo em segundos
     situacao = sup.situacao_link.para_heartbeat()
     assert situacao["ultimo_erro_codigo"] == "sessao_expirada" and situacao["resolvedor"] == "navegador"
+
+
+async def test_navegador_sem_link_tenta_de_novo_logo_na_primeira_falha(tmp_path):
+    # 0.3.46: canal parado porque a página não deu o link (anúncio comprido): 15 s, depois a escada
+    from lupa_recorder.resolve.navegador import LinkNaoEncontrado
+
+    class ResolverSemLink(ResolverFalso):
+        async def resolve(self, source):
+            raise LinkNaoEncontrado("nenhum m3u8 apareceu em 105 s na página tv.exemplo")
+
+    relogio, stop, esperas = RelogioFalso(), asyncio.Event(), []
+
+    async def sleep_que_conta(segundos):
+        esperas.append(segundos)
+        if len(esperas) >= 3:
+            stop.set()
+        await asyncio.sleep(0)
+
+    sup = _supervisor(source_overrides=FONTE_NAVEGADOR, data_root=tmp_path, agora=relogio.agora,
+                      sleep=sleep_que_conta, resolver=ResolverSemLink())
+    await sup.run_forever(stop)
+    assert esperas[:3] == [15.0, 60.0, 120.0]

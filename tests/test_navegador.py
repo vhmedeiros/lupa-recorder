@@ -44,6 +44,12 @@ PAGINAS = {
     # 0.3.44: o player só toca para quem não parece robô (como a Globo logada)
     "/robo.html": "<script>fetch('/live/master.m3u8?wd=' + navigator.webdriver + '&idioma=' + navigator.language)</script>",
     "/outro-padrao.html": "<script>fetch('/hls/canal/playlist.txt')</script>",
+    # 0.3.46: anúncio (.mp4) antes do ao vivo, mais longo que a espera do link (como o Globoplay)
+    "/anuncio.html": """<script>
+        fetch('/ads/comercial.mp4');
+        setTimeout(() => fetch('/live/master.m3u8'), 2500);
+        </script>""",
+    "/so-anuncio.html": "<script>fetch('/ads/comercial.mp4')</script>",
 }
 
 
@@ -63,6 +69,8 @@ class _Servidor(BaseHTTPRequestHandler):
         caminho = self.path.split("?")[0]
         if caminho in PAGINAS:
             return self._responder(f"<html><body>{PAGINAS[caminho]}</body></html>", "text/html")
+        if caminho == "/ads/comercial.mp4":
+            return self._responder("mp4", "video/mp4")
         if caminho == "/ads/vazio.m3u8":
             return self._responder("nada aqui", "text/plain")
         if caminho in ("/live/master.m3u8", "/hls/canal/playlist.txt"):
@@ -159,6 +167,25 @@ def test_canal_com_conta_nao_parece_robo(site, tmp_path):
     captura = capturar(_fonte(site, "/robo.html", conta="globo-df"), pasta_sessoes=tmp_path)
     assert "wd=false" in captura.url and "idioma=pt" in captura.url
     assert "HeadlessChrome" not in captura.headers["user-agent"]
+
+
+def test_anuncio_mais_longo_que_a_espera_ganha_mais_tempo(site, tmp_path):
+    # o m3u8 vem 2,5 s depois do anúncio; a espera do link é de 1 s, e a do anúncio a completa
+    captura = capturar(_fonte(site, "/anuncio.html"), espera_link_s=1, espera_anuncio_s=5, pasta_sessoes=tmp_path)
+    assert captura.url.endswith("/live/master.m3u8")
+    # sem a espera do anúncio, desiste em 1 s (era o que acontecia na Globo)
+    with pytest.raises(LinkNaoEncontrado, match="em 1 s"):
+        capturar(_fonte(site, "/anuncio.html"), espera_link_s=1, espera_anuncio_s=0, pasta_sessoes=tmp_path)
+    # o anúncio que não acaba: prorroga uma vez só e diz o tempo todo que esperou
+    inicio = time.monotonic()
+    with pytest.raises(LinkNaoEncontrado, match=r"em 3 s .*1 \.mp4 \(127\.0\.0\.1\)"):
+        capturar(_fonte(site, "/so-anuncio.html"), espera_link_s=1, espera_anuncio_s=2, pasta_sessoes=tmp_path)
+    assert time.monotonic() - inicio < 8
+    # página que não pede vídeo nenhum não ganha a prorrogação
+    inicio = time.monotonic()
+    with pytest.raises(LinkNaoEncontrado, match="em 1 s"):
+        capturar(_fonte(site, "/vazia.html"), espera_link_s=1, espera_anuncio_s=30, pasta_sessoes=tmp_path)
+    assert time.monotonic() - inicio < 8
 
 
 def test_login_vira_sessao_expirada_e_perfil_da_conta_fica_guardado(site, tmp_path):
