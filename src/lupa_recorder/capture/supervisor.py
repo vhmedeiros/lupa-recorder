@@ -442,7 +442,7 @@ class SourceSupervisor:
             # 0.3.25: o mesmo ffmpeg que o corte, as miniaturas e o doctor usam
             [localizar("ffmpeg") or "ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-nostats"]
             + self.strategy.build_input(resolved)
-            + self.strategy.map_args()
+            + self.strategy.map_args_do_link(resolved)
             + self.strategy.codec_args()
         )
         acervo = padrao_saida_ffmpeg(self.data_root, self.source.slug)

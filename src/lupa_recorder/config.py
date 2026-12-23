@@ -254,7 +254,8 @@ class SourceConfig(BaseModel):
     url: str | None = None
     url_resolver: UrlResolver = UrlResolver.static
     quality_profile: str | None = Field(
-        default=None, description="Ex.: '480p' — só usado por url_resolver=yt_dlp hoje"
+        default=None,
+        description="Ex.: '480p'. YouTube/Dailymotion (yt_dlp) e, desde a 0.3.45, HLS: a maior variante até essa altura",
     )
     url_refresh_url: str | None = Field(
         default=None,

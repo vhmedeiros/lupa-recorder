@@ -67,6 +67,11 @@ class SourceStrategy(ABC):
             return ["-map", "0:a:0"]
         return ["-map", "0:v:0", "-map", "0:a:0"]
 
+    def map_args_do_link(self, resolved: ResolvedInput) -> list[str]:
+        """As flags `-map` para este link (0.3.45): o HLS com variante escolhida grava só aquele
+        programa; o resto usa `map_args`."""
+        return self.map_args()
+
     def codec_args(self) -> list[str]:
         """Como o ffmpeg codifica a saída. `-c copy` é a regra pra toda fonte de rede (plano
         M4 — o acervo é o bit original). Só a placa de captura (`v4l2`) sobrescreve, porque

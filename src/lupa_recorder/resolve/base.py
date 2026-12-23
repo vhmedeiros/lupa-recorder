@@ -38,6 +38,9 @@ class ResolvedInput:
     # 0.3.34: quando o link vence (epoch, relógio de parede), se der para ler (`resolve/validade.py`).
     # O supervisor agenda a renovação para 30 min antes.
     expira_em: float | None = None
+    # 0.3.45: a variante (programa do ffmpeg, a partir de 0) escolhida pela qualidade do canal HLS
+    # (`resolve/variante.py`). `None`: a primeira, como sempre.
+    programa: int | None = None
 
 
 class Resolver(Protocol):
