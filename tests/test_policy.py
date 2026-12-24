@@ -17,6 +17,13 @@ class TestBackoffPolicy:
         assert p.atraso_para_tentativa(10) == 60.0
         assert p.atraso_para_tentativa(100) == 60.0
 
+    def test_nao_estoura_depois_de_mil_tentativas(self):
+        # 24/12/2026: na tentativa 1025, `2**1024` não cabia num float (OverflowError) e o canal parava
+        p = BackoffPolicy(base_s=1.0, max_s=60.0)
+        assert p.atraso_para_tentativa(1024) == 60.0
+        assert p.atraso_para_tentativa(1025) == 60.0
+        assert p.atraso_para_tentativa(10**9) == 60.0
+
 
 class TestFlappingTracker:
     def test_poucos_restarts_nao_e_flapping(self):

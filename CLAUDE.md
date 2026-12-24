@@ -27,7 +27,7 @@ Mudou um comando ou uma opção? Atualize esse guia no mesmo PR.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.46)
+## Mapa do código (0.3.47)
 
 | Módulo | Papel |
 |---|---|
@@ -110,6 +110,12 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
   O `capturar` prorroga a espera **uma** vez (`ESPERA_ANUNCIO_S`) só se o player já pediu mídia; página
   sem pedido nenhum não ganha tempo. Canal parado sem link tenta de novo em 15 s; a renovação em segundo
   plano (o ffmpeg antigo grava) não muda: segue `ESPERAS_RENOVACAO_S`.
+- Laço do canal (0.3.47): `run_forever` **nunca** pode terminar antes do `stop_event`. Uma exceção fora do
+  try do ciclo (foi o `OverflowError` da conta da espera na tentativa 1025) matava a tarefa sem log e o canal
+  parava até reiniciar o serviço. Hoje vira `erro_inesperado` e volta em 60 s; o expoente do backoff tem teto.
+- YouTube barrando o IP ("Sign in to confirm you're not a bot", 24/12): o link do vídeo fica preso ao
+  endereço que pediu (`/ip/...`). `-4` só no yt-dlp **piora** (o ffmpeg busca por IPv6 e leva 403); a saída é a
+  máquina preferir IPv4 (`/etc/gai.conf`, no `bootstrap.sh`).
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - YouTube/Dailymotion = duas entradas (vídeo e áudio) (0.3.37): **sempre** `-copyts` e
   `-max_interleave_delta 0`. Não troque por `-start_at_zero`: ele zera cada entrada de novo.

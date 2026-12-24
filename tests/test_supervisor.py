@@ -358,6 +358,39 @@ class TestRunForever:
 
         assert sup.tentativas == 0  # nenhum restart "de falha" — só planejado
 
+    async def test_erro_fora_do_ciclo_nao_mata_o_canal(self, tmp_path):
+        # 24/12/2026: o OverflowError do backoff saía fora do try do ciclo e a tarefa do canal morria
+        # sem log (SBT e Record News parados até reiniciar o serviço). O laço tem de voltar sozinho.
+        relogio = RelogioFalso()
+        stop = asyncio.Event()
+        contador = {"n": 0}
+
+        class BackoffQueQuebraUmaVez(BackoffPolicy):
+            def atraso_para_tentativa(self, tentativa):
+                if tentativa == 2:
+                    raise OverflowError("int too large to convert to float")
+                return 1.0
+
+        def fabrica():
+            contador["n"] += 1
+            if contador["n"] >= 4:
+                stop.set()
+            return ProcessoFalso(morto_desde_o_inicio=True)
+
+        sup = _supervisor(
+            data_root=tmp_path,
+            launcher=LauncherFalso(fabrica),
+            agora=relogio.agora,
+            sleep=relogio.sleep,
+            backoff=BackoffQueQuebraUmaVez(),
+        )
+
+        await sup.run_forever(stop)
+
+        assert contador["n"] == 4  # seguiu tentando depois do erro
+        assert 60.0 in relogio.chamadas_sleep  # esperou 60 s depois do erro, sem girar em falso
+        assert sup.estado == EstadoSupervisor.parado
+
     async def test_erro_inesperado_no_ciclo_nao_derruba_run_forever(self, tmp_path):
         # achado de campo real (2026-08-28): ffmpeg ausente no PATH subia como
         # FileNotFoundError direto do launcher e matava o asyncio.gather() de TODAS as

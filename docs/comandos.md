@@ -3,7 +3,7 @@
 Todos os comandos do `lupa-recorder` (e do `lupa-leitor`, no Windows), para que servem, como usar e
 como ler a saída. O **porquê** de cada peça está no [README](../README.md); aqui é o "como".
 
-Versão de referência: **0.3.46** (23/12/2026).
+Versão de referência: **0.3.47** (24/12/2026).
 
 ## Sumário
 
@@ -84,7 +84,7 @@ Mudou um canal? **Não reinicie**: pela Lupa, a máquina aplica em até 30 s e r
 | `plano_b_procura` / `plano_b_trocou` | a rádio mudou de servidor; procurou e achou o link novo na página |
 | `plano_b_falhou` | a página não deu um link que sirva; tenta de novo em 1 h |
 | `plano_b_esgotado` | já houve 3 trocas em 24 h; parou de procurar até alguém olhar |
-| `erro_inesperado` | erro do próprio programa: mande o trecho do journal |
+| `erro_inesperado` | erro do próprio programa: mande o trecho do journal (desde a 0.3.47 o canal volta sozinho em 60 s) |
 
 ## 4. `lupa-recorder` — os subcomandos
 
@@ -246,7 +246,7 @@ não rode à mão com o serviço ligado (dois processos na mesma placa e na mesm
 ### `--version`, `scan` e `signal`
 
 ```bash
-$LR --version     # ex.: lupa-recorder 0.3.46
+$LR --version     # ex.: lupa-recorder 0.3.47
 ```
 
 `scan` e `signal` são da placa de TV aberta (DVB), que ainda não existe (GRV-01): só respondem
@@ -352,6 +352,23 @@ A limpeza é sozinha (retenção por `tier` do canal). Regras no [README §10](.
 2. `sudo journalctl -u lupa-recorder --since "-1 h" | grep <canal>`.
 3. Link morto? `probe` no link; renovável (YouTube/navegador)? veja `renovacao_falhou` e o último erro na Lupa.
 4. Na Lupa, o motivo aparece embaixo do canal na aba **Canais**.
+
+**Canal do YouTube parado com "Sign in to confirm you're not a bot"**
+
+O YouTube barrou o endereço da máquina. Confira se o IPv4 passa (não imprime link):
+
+```bash
+B=/opt/lupa-recorder/current/bin
+sudo -u lupa env HOME=/var/lib/lupa-recorder/cache $B/yt-dlp -4 --js-runtimes deno:$B/deno \
+    --skip-download --print "%(live_status)s" "https://www.youtube.com/@SBT/live"
+```
+
+`is_live`? Faça a máquina preferir IPv4 e reinicie (todos os canais param por alguns segundos):
+
+```bash
+grep -qxF 'precedence ::ffff:0:0/96  100' /etc/gai.conf || echo 'precedence ::ffff:0:0/96  100' | sudo tee -a /etc/gai.conf
+sudo systemctl restart lupa-recorder
+```
 
 **Depois de atualizar**
 
