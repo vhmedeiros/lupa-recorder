@@ -15,7 +15,10 @@ class BackoffPolicy:
     def atraso_para_tentativa(self, tentativa: int) -> float:
         if tentativa <= 0:
             return 0.0
-        return min(self.max_s, self.base_s * (2 ** (tentativa - 1)))
+        # 0.3.47: o expoente tem teto. Sem ele, na tentativa 1025 (17 h de falha a cada 60 s) `2**1024`
+        # não cabe num float, o `OverflowError` saía fora do try do supervisor e o canal parava para
+        # sempre, sem log (SBT e Record News em 24/12, com o YouTube barrando o IP do gravador)
+        return min(self.max_s, self.base_s * (2 ** min(tentativa - 1, 60)))
 
 
 @dataclass

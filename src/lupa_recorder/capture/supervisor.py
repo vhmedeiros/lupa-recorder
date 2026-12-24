@@ -16,6 +16,7 @@ sem precisar de rede nem `ffmpeg` de verdade.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import enum
 import logging
 import signal
@@ -85,6 +86,7 @@ ESPERAS_RENOVACAO_S = (60.0, 120.0, 300.0, 600.0)
 # 0.3.46: canal parado cuja página não deu o link (anúncio comprido, player lento) tenta de novo em 15 s
 # na 1ª falha, e só depois segue a escada (60, 120…): cada minuto ali é um minuto sem gravar. Sessão
 # expirada e conta em uso seguem a escada desde o início.
+ESPERA_APOS_ERRO_NO_LACO_S = 60.0  # 0.3.47: erro fora do ciclo (run_forever)
 ESPERA_CURTA_NAVEGADOR_S = 15.0
 # Plano B da rádio (0.3.35): a procura do link novo na página (Chromium + 20 s de áudio) tem este teto.
 PRAZO_PLANO_B_S = 240.0
@@ -299,6 +301,22 @@ class SourceSupervisor:
                 logger.exception("fonte %s: falha gravando evento no catálogo", self.source.slug)
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
+        """O laço do canal, que **nunca** termina antes do `stop_event` (0.3.47). Um erro fora do try de
+        cada ciclo (na conta da espera, no registro do evento) matava a tarefa sem log, e o canal ficava
+        parado até reiniciar o serviço; agora vira `erro_inesperado` e o laço volta em 60 s."""
+        while not stop_event.is_set():
+            try:
+                await self._laco(stop_event)
+            except Exception as exc:
+                logger.exception("fonte %s: erro inesperado no laço do canal", self.source.slug)
+                with contextlib.suppress(Exception):
+                    self._evento("erro_inesperado", f"laço do canal: {type(exc).__name__}: {exc}"[:500],
+                                 nivel=logging.ERROR)
+                self.estado = EstadoSupervisor.reiniciando
+                await self._dormir_ou_parar(ESPERA_APOS_ERRO_NO_LACO_S, stop_event)
+        self.estado = EstadoSupervisor.parado
+
+    async def _laco(self, stop_event: asyncio.Event) -> None:
         while not stop_event.is_set():
             espera_minima = 0.0
             try:

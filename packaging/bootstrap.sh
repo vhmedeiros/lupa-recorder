@@ -61,6 +61,17 @@ echo "== chrony (relógio — obrigatório, plano §1.8 / gap 2) =="
 systemctl enable --now chrony
 chronyc tracking || true
 
+echo "== Preferir IPv4 (YouTube) =="
+# 24/12/2026: o YouTube passou a barrar o IPv6 da casa-01 ("Sign in to confirm you're not a bot"), e o IPv4
+# da mesma máquina passa. O link do vídeo fica preso ao endereço que pediu (`/ip/...`): se o yt-dlp pede
+# por IPv4 e o ffmpeg busca por IPv6, dá 403. Por isso a máquina inteira prefere IPv4 (getaddrinfo,
+# /etc/gai.conf), e não só o yt-dlp. IPv6 continua funcionando onde só há IPv6.
+GAI_LINHA="precedence ::ffff:0:0/96  100"
+if ! grep -qxF "$GAI_LINHA" /etc/gai.conf 2>/dev/null; then
+  echo "$GAI_LINHA" >> /etc/gai.conf
+  echo "  /etc/gai.conf: IPv4 primeiro"
+fi
+
 echo "== Tailscale =="
 if ! command -v tailscale >/dev/null 2>&1; then
   # repositório oficial do Tailscale para o Debian 12 (bookworm), versão fixa. Antes era o
