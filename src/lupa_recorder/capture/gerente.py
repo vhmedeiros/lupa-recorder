@@ -22,6 +22,7 @@ import logging
 import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from lupa_recorder.capture.supervisor import SourceSupervisor
@@ -87,6 +88,14 @@ class GerenteDeFontes:
 
     def estados(self) -> dict[str, str]:
         return {slug: str(a.supervisor.estado) for slug, a in self._ativas.items()}
+
+    def rodando_desde(self) -> dict[str, str]:
+        """Desde quando cada canal grava sem cair (0.3.48), em ISO com fuso; canal parado fica de fora."""
+        return {
+            slug: datetime.fromtimestamp(a.supervisor.rodando_desde).astimezone().isoformat(timespec="seconds")
+            for slug, a in self._ativas.items()
+            if a.supervisor.rodando_desde is not None
+        }
 
     def avisos(self) -> dict[str, dict]:
         """Último aviso do ffmpeg de cada canal (0.3.9), já sem link."""

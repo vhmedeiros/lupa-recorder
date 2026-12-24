@@ -6,7 +6,8 @@ Vai junto com o heartbeat, a cada 60 s, na chave `saude`:
 - `acervo`: blocos incompletos, quarentena, miniaturas, catálogo e eventos guardados;
 - `doctor`: o resultado da última checagem da máquina (o timer roda o `doctor`);
 - `fontes`: por canal, reinícios e paradas forçadas nas últimas 24 h, o último erro, o último aviso do
-  ffmpeg e os defeitos no conteúdo (0.3.9: mudo, preto ou parado há 3 blocos ou mais).
+  ffmpeg, os defeitos no conteúdo (0.3.9: mudo, preto ou parado há 3 blocos ou mais) e desde quando
+  grava sem cair (`rodando_desde`, 0.3.48).
 
 Só o gravador (Linux) manda isto; o leitor do Windows não usa este módulo. Sem `/proc`, os
 números da máquina vão vazios (`None`), nunca dão erro.
@@ -204,10 +205,12 @@ def defeitos(conn: sqlite3.Connection) -> dict[str, list[dict]]:
 
 class ColetorDeSaude:
     def __init__(
-        self, data_root: Path, system_root: Path, caminho_db: Path | None, *, relogio=time.monotonic, avisos=None
+        self, data_root: Path, system_root: Path, caminho_db: Path | None, *, relogio=time.monotonic, avisos=None,
+        rodando_desde=None,
     ) -> None:
         self.data_root, self.system_root, self.caminho_db = data_root, system_root, caminho_db
         self._avisos = avisos  # callable: {slug: último aviso do ffmpeg} (gerente de canais)
+        self._rodando_desde = rodando_desde  # callable: {slug: ISO} (0.3.48, gerente de canais)
         self.cpu = MedidorCpu()
         self.ligado_desde = datetime.now(UTC)
         self._relogio = relogio
@@ -226,6 +229,8 @@ class ColetorDeSaude:
                 fontes.setdefault(slug, dict(vazio))["defeitos"] = lista
         for slug, aviso in (self._avisos() if self._avisos else {}).items():
             fontes.setdefault(slug, dict(vazio))["ultimo_aviso"] = aviso
+        for slug, desde in (self._rodando_desde() if self._rodando_desde else {}).items():
+            fontes.setdefault(slug, dict(vazio))["rodando_desde"] = desde
         mem = memoria()
         return {
             "maquina": {

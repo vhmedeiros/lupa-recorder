@@ -391,6 +391,33 @@ class TestRunForever:
         assert 60.0 in relogio.chamadas_sleep  # esperou 60 s depois do erro, sem girar em falso
         assert sup.estado == EstadoSupervisor.parado
 
+    async def test_rodando_desde_marca_ao_gravar_e_zera_na_falha(self, tmp_path):
+        # 0.3.48: a Lupa separa "caiu agora" de "caiu de manhã e voltou" por este horário
+        relogio = RelogioFalso()
+        inicio = relogio.agora()
+        stop = asyncio.Event()
+        visto = {}
+        contador = {"n": 0}
+
+        def fabrica():
+            contador["n"] += 1
+            if contador["n"] == 1:
+                return ProcessoFalso(morto_desde_o_inicio=True)  # 1ª tentativa falha
+            return ProcessoFalso()  # a 2ª grava
+
+        async def dormir(segundos):
+            await relogio.sleep(segundos)
+            if contador["n"] == 2 and sup.estado == EstadoSupervisor.rodando:
+                visto["rodando_desde"] = sup.rodando_desde
+                stop.set()
+
+        sup = _supervisor(data_root=tmp_path, launcher=LauncherFalso(fabrica), agora=relogio.agora,
+                          sleep=dormir, watchdog_timeout_s=999999)
+        await sup.run_forever(stop)
+        # marcado quando a 2ª tentativa subiu (depois do 1 s de espera da falha), não na 1ª
+        assert visto["rodando_desde"] is not None and visto["rodando_desde"] > inicio
+        assert sup.rodando_desde is None  # parado
+
     async def test_erro_inesperado_no_ciclo_nao_derruba_run_forever(self, tmp_path):
         # achado de campo real (2026-08-28): ffmpeg ausente no PATH subia como
         # FileNotFoundError direto do launcher e matava o asyncio.gather() de TODAS as
