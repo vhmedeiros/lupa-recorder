@@ -27,7 +27,7 @@ Mudou um comando ou uma opção? Atualize esse guia no mesmo PR.
   (catálogo, `http/`, `sync/`)? Rode também `tests/leitor`. O CI roda esses testes em Windows.
   Regra: o gravador **não** aceita `pasta_legado`, e o leitor **recusa** origens de gravação.
 
-## Mapa do código (0.3.47)
+## Mapa do código (0.3.48)
 
 | Módulo | Papel |
 |---|---|
@@ -35,7 +35,7 @@ Mudou um comando ou uma opção? Atualize esse guia no mesmo PR.
 | `config.py` | `agent.toml` + `channels.yaml` (pydantic). `SourceConfig` concentra as regras de um canal — a tela Gravadores da Lupa (`apps/recorders/forms.py`) **espelha** essas regras: mudou aqui, mude lá |
 | `capture/supervisor.py` | Laço de UM canal: resolve o link, sobe o ffmpeg, vigia (watchdog, backoff, flapping), reinicia. Troca segura (0.3.32): no reinício planejado o link novo é buscado e testado em segundo plano (`_buscar_e_testar`) com o ffmpeg antigo gravando; falhou, o antigo segue (`ESPERAS_RENOVACAO_S`). `SituacaoLink` vai no heartbeat. Plano B da rádio (0.3.35, `capture/plano_b.py`): link fixo com `pagina_url` que dá erro de endereço 3 vezes procura o novo na página (`_tentar_plano_b`), troca `self.source` e chama `ao_trocar_link` |
 | `capture/strategies/*.py` | O comando ffmpeg por origem: `hls`, `http_progressive`, `rtsp`, `youtube` (yt-dlp + deno), `v4l2` (placa HDMI, x264) |
-| `capture/conteudo.py` | Defeitos no conteúdo de cada bloco (0.3.9): `silencedetect`, e na TV `blackdetect` + `freezedetect` só nos quadros-chave, com `nice`. No máximo 2 análises ao mesmo tempo. Resultado em `segment.conteudo` |
+| `capture/conteudo.py` | Defeitos no conteúdo de cada bloco (0.3.9): `silencedetect`, e na TV `blackdetect` + `freezedetect` só nos quadros-chave (janela 2,5× o intervalo entre eles, 0.3.48), com `nice`. No máximo 2 análises ao mesmo tempo. Resultado em `segment.conteudo` |
 | `capture/gerente.py` | `GerenteDeFontes`: sobe/para/troca **um** canal sem tocar nos outros (`aplicar(novas)`). Plano B (0.3.35): `_link_trocado` troca a cópia da config (a versão nova da Lupa chega sem diferença) e avisa a Lupa (`sync/link_novo.py`) |
 | `capture/fatias.py` | Índice de quadros-chave → playlist em pedaços de ~6 s (`#EXT-X-BYTERANGE`) |
 | `catalog/*` | SQLite dos blocos (`db`, `models`), `recover` de `.part` órfão (nunca apaga o que falhou: mantém o `.part` ou renomeia para `.quarentena`) |
@@ -116,6 +116,9 @@ do Caddy da VM1 via Tailscale): heartbeat, config e cortes são sempre iniciados
 - YouTube barrando o IP ("Sign in to confirm you're not a bot", 24/12): o link do vídeo fica preso ao
   endereço que pediu (`/ip/...`). `-4` só no yt-dlp **piora** (o ffmpeg busca por IPv6 e leva 403); a saída é a
   máquina preferir IPv4 (`/etc/gai.conf`, no `bootstrap.sh`).
+- Imagem parada (0.3.48): só os quadros-chave são decodificados, então a janela do `freezedetect` tem de
+  ser maior que o intervalo entre eles (`filtro_imagem`: 2,5×, mínimo 10 s). Com janela ≤ intervalo, todo
+  intervalo parece congelado (Band pelo site, um quadro-chave a cada 10 s).
 - HLS: nunca `-reconnect*`; YouTube: `-thread_queue_size 1024`, restart a cada 3h (ver `bench.md`).
 - YouTube/Dailymotion = duas entradas (vídeo e áudio) (0.3.37): **sempre** `-copyts` e
   `-max_interleave_delta 0`. Não troque por `-start_at_zero`: ele zera cada entrada de novo.

@@ -255,6 +255,9 @@ class SourceSupervisor:
 
         self.estado = EstadoSupervisor.parado
         self.tentativas = 0
+        # 0.3.48: desde quando grava sem cair (o reinício planejado não zera; falha zera). Vai no heartbeat
+        # para a Lupa separar "caiu agora" de "caiu de manhã e voltou"
+        self.rodando_desde: float | None = None
         # Último aviso do ffmpeg (0.3.9), sem link: `{"em": iso, "texto": ...}`. Vai no heartbeat.
         self.ultimo_aviso: dict | None = None
         # Link renovável (YouTube, http_refresh): situação para o heartbeat e o link já testado
@@ -313,8 +316,10 @@ class SourceSupervisor:
                     self._evento("erro_inesperado", f"laço do canal: {type(exc).__name__}: {exc}"[:500],
                                  nivel=logging.ERROR)
                 self.estado = EstadoSupervisor.reiniciando
+                self.rodando_desde = None
                 await self._dormir_ou_parar(ESPERA_APOS_ERRO_NO_LACO_S, stop_event)
         self.estado = EstadoSupervisor.parado
+        self.rodando_desde = None
 
     async def _laco(self, stop_event: asyncio.Event) -> None:
         while not stop_event.is_set():
@@ -356,10 +361,12 @@ class SourceSupervisor:
 
             if self.plano_b is not None and await self._tentar_plano_b():
                 # link novo achado e testado: sobe já com ele, sem backoff
+                self.rodando_desde = None
                 self.tentativas = 0
                 self.estado = EstadoSupervisor.reiniciando
                 continue
 
+            self.rodando_desde = None
             self.tentativas += 1
             self.flapping.registrar_restart(self._agora())
             self.estado = (
@@ -391,6 +398,8 @@ class SourceSupervisor:
         comando = self._montar_comando(resolved)
         processo = await self.launcher.iniciar(comando)
         self.estado = EstadoSupervisor.rodando
+        if self.rodando_desde is None:
+            self.rodando_desde = self._agora()
         inicio = self._agora()
         avisos = getattr(processo, "stderr", None)
         leitor = asyncio.ensure_future(self._ler_avisos(avisos)) if avisos is not None else None

@@ -3,7 +3,7 @@
 Todos os comandos do `lupa-recorder` (e do `lupa-leitor`, no Windows), para que servem, como usar e
 como ler a saída. O **porquê** de cada peça está no [README](../README.md); aqui é o "como".
 
-Versão de referência: **0.3.47** (24/12/2026).
+Versão de referência: **0.3.48** (24/12/2026).
 
 ## Sumário
 
@@ -246,7 +246,7 @@ não rode à mão com o serviço ligado (dois processos na mesma placa e na mesm
 ### `--version`, `scan` e `signal`
 
 ```bash
-$LR --version     # ex.: lupa-recorder 0.3.47
+$LR --version     # ex.: lupa-recorder 0.3.48
 ```
 
 `scan` e `signal` são da placa de TV aberta (DVB), que ainda não existe (GRV-01): só respondem

@@ -81,11 +81,34 @@ async def test_coletor_junta_defeitos_e_avisos(tmp_path):
         inserir_segmento(conn, Segment("radio-x", f"/a/{i}.ts", ini, 9, duration_ms=240_000))
         marcar_conteudo(conn, "radio-x", ini, json.dumps(MUDO))
     aviso = {"em": "2026-12-04T10:00:00-03:00", "texto": "Non-monotonous DTS"}
-    coletor = saude.ColetorDeSaude(tmp_path, tmp_path, None, avisos=lambda: {"tv-y": aviso})
+    coletor = saude.ColetorDeSaude(tmp_path, tmp_path, None, avisos=lambda: {"tv-y": aviso},
+                                   rodando_desde=lambda: {"tv-y": "2026-12-24T13:27:46-03:00"})
     fontes = (await coletor.coletar(conn))["fontes"]
     assert fontes["radio-x"]["defeitos"][0]["tipo"] == "mudo"
     assert fontes["tv-y"]["ultimo_aviso"] == aviso
     assert fontes["tv-y"]["reinicios_24h"] == 0
+    assert fontes["tv-y"]["rodando_desde"] == "2026-12-24T13:27:46-03:00"
+    assert "rodando_desde" not in fontes["radio-x"]
+
+
+def test_janela_de_imagem_parada_acompanha_os_quadros_chave():
+    # 24/12/2026: Band pelo site, um quadro-chave a cada 10 s; com janela de 10 s todo intervalo
+    # parecia congelado (no bloco real: d=10 → 23 congelamentos; d=21 → nenhum)
+    assert "freezedetect=n=0.003:d=10" in conteudo.filtro_imagem(None)
+    assert "freezedetect=n=0.003:d=10" in conteudo.filtro_imagem(1.6)  # Globo
+    assert "freezedetect=n=0.003:d=25" in conteudo.filtro_imagem(10.0)  # Band
+    assert "blackdetect=d=10" in conteudo.filtro_imagem(10.0)  # preto não muda
+
+
+def test_intervalo_entre_chaves_pelos_pacotes(monkeypatch, tmp_path):
+    class Saida:
+        stdout = "K__\n___\n___\nK__\n___\nK_D\n"  # 3 quadros-chave
+
+    monkeypatch.setattr(conteudo, "localizar", lambda nome: "/usr/bin/ffprobe")
+    monkeypatch.setattr(conteudo.subprocess, "run", lambda *a, **k: Saida())
+    assert conteudo.intervalo_entre_chaves(tmp_path / "x.ts", 30.0) == 10.0
+    Saida.stdout = "___\n"
+    assert conteudo.intervalo_entre_chaves(tmp_path / "x.ts", 30.0) is None
 
 
 async def test_avisos_do_ffmpeg_sem_link_e_lidos_ate_o_fim():

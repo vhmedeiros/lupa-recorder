@@ -4,13 +4,13 @@ Programa que **grava TV e rádio 24 horas por dia** para a plataforma
 [Lupa](https://github.com/vhmedeiros/Lupa). Roda em máquinas próprias, guarda a gravação no disco
 delas e corta os clipes pedidos no Estúdio.
 
-> **Estado:** ✅ em produção. Versão do código: **0.3.47**.
+> **Estado:** ✅ em produção. Versão do código: **0.3.48**.
 
 Este repositório tem **dois programas**:
 
 | Programa | O que faz | Onde roda | Versão | Documento |
 |---|---|---|---|---|
-| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.47 | este README |
+| **`lupa-recorder`** (gravador) | Grava os canais | Debian 12 | 0.3.48 | este README |
 | **`lupa-leitor`** (leitor) | Só lê o que o sistema antigo (SMI) já grava | Windows | 0.1.16 | [`docs/leitor.md`](docs/leitor.md) |
 
 > **Visão de conjunto** (gravador, Estúdio e tela Gravadores):
@@ -656,6 +656,7 @@ Os testes usam um ffmpeg falso. **Captura de verdade precisa ser testada numa m�
 
 | Versão | O que trouxe | PR |
 |---|---|---|
+| 0.3.48 | **Falso "imagem parada"** e **"rodando desde"**. A análise de imagem decodifica só os quadros-chave; com um a cada 10 s (Band pelo site), o `freezedetect` de 10 s via todo intervalo como congelado e o canal ficava "com defeito" o tempo todo. A janela agora é 2,5 vezes o intervalo entre quadros-chave do bloco (contado nos pacotes, sem decodificar), no mínimo 10 s. No heartbeat, cada canal manda desde quando grava sem cair (`problemas.rodando_desde`; o reinício planejado não zera), para a Lupa separar "caiu agora" de "caiu de manhã e voltou" |
 | 0.3.47 | **Canal que parava para sempre depois de 17 h falhando**: na tentativa 1025 a conta da espera (`2**1024`) estourava o float, o `OverflowError` saía fora do try do ciclo e a tarefa do canal morria sem log; só reiniciar o serviço trazia o canal de volta. O expoente agora tem teto, e o laço do canal (`run_forever`) transforma qualquer erro fora do ciclo em `erro_inesperado` e volta em 60 s. Achado em 24/12: SBT DF e Record News parados desde 03:49, com o YouTube barrando o IPv6 do gravador desde 23/12 02:00. `bootstrap.sh` passa a preferir IPv4 (`/etc/gai.conf`) |
 | 0.3.46 | **Anúncio antes do ao vivo (Globo)**: no resolvedor `navegador`, se o player pediu vídeo ou áudio (o anúncio `.mp4`) e o m3u8 não veio nos 45 s, espera mais 60 s, uma vez só (`ESPERA_ANUNCIO_S`). Canal parado cuja página não deu o link tenta de novo em 15 s na 1ª falha, depois segue a escada 60/120/300/600 s (`ESPERA_CURTA_NAVEGADOR_S`); sessão expirada continua começando em 60 s. Medido em 22/12: a Globo DF perdia 1–3 min a cada queda |
 | 0.3.45 | **Qualidade do canal HLS**: com `quality_profile` (ex.: `720p`), o gravador lê a playlist principal e grava a maior variante até essa altura (`-map 0:p:N:v:0`; o ffmpeg só baixa essa). Sem o campo, a primeira variante, como antes. A Globo DF lista a de 360p primeiro e gravava em 360p | — |
