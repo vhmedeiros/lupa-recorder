@@ -167,6 +167,7 @@ powershell -ExecutionPolicy Bypass -File .\packaging\windows\diagnostico-servico
 | 0.1.15 | #47 | Nome de canal só sem acento, a mesma regra do gravador |
 | 0.1.16 | #53, #54 | Rota `/v1/audio/...mka` (só o áudio do MP4/MP3 do legado, para a transcrição ao vivo); reinicia sozinho: sai com erro se parar sem pedido, `failureflag`, 3 tentativas, partida atrasada, tarefa "vigia" e Tailscale unattended; `diagnostico-servico.ps1`. Instalador (#54): para o serviço sem desistir (90 s, depois encerra o processo) e sem a recuperação religar a versão antiga |
 | 0.1.17 | — | **Voz à frente da imagem no Estúdio** (BOV06): 40% dos pedaços começavam no quadro-chave anterior ao corte e repetiam 1,2 s do pedaço de antes (o corte arredondado ao milésimo caía uma fração antes do quadro-chave real, que no legado tem fração de milésimo). O hls.js joga fora o áudio repetido, mas não o vídeo, e a imagem ficava para trás. O salto agora vai 1 ms depois do corte; cache de pedaços em pasta nova (`dados\cache-fatias\v2`), para não servir os pedaços antigos |
+| 0.1.18 | — | **Imagem atrás do som no Estúdio** (SPO08): com quadros B, o corte pela duração deixava no fim de cada pedaço o começo do seguinte (0,17 a 0,28 s), e o hls.js empurrava a imagem: 0,12 a 0,28 s de atraso depois da primeira emenda. O pedaço de TV agora termina no quadro-chave seguinte (`-f segment`), sem repetir imagem; o relógio soma 10 s em todos os pedaços, para o primeiro do bloco não ficar 0,08 s fora; cache em `v3`. Rádio não muda |
 
 ## Validação
 

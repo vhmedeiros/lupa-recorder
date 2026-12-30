@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -127,9 +129,43 @@ def test_cortes_do_segmento_e_playlist_com_url_propria():
 
 def test_comando_do_pedaco_desloca_o_relogio():
     cmd = comando_fatia("ffmpeg", Path("b.mp4"), 120.0, 6.0, Path("o.ts"))
-    # 1 ms depois do corte (o quadro-chave arredondado), o mesmo valor no salto e no relógio
-    assert cmd[cmd.index("-ss") + 1] == "120.001" and cmd[cmd.index("-output_ts_offset") + 1] == "120.001"
+    # 1 ms depois do corte (o quadro-chave arredondado), o mesmo valor no salto e no relógio (+ a base de 10 s)
+    assert cmd[cmd.index("-ss") + 1] == "120.001" and cmd[cmd.index("-output_ts_offset") + 1] == "130.001"
     assert cmd.index("-ss") < cmd.index("-i") and "-copyts" not in cmd  # -copyts + -t cortava quase tudo (F0)
+    # TV fecha no quadro-chave seguinte; rádio, sem quadro-chave, segue pela duração
+    assert cmd[cmd.index("-f") + 1] == "segment" and cmd[cmd.index("-segment_times") + 1] == "5.980"
+    radio = comando_fatia("ffmpeg", Path("b.mp3"), 120.0, 6.0, Path("o.ts"))
+    assert radio[radio.index("-f") + 1] == "mpegts" and radio[radio.index("-t") + 1] == "6.000"
+
+
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="precisa do ffmpeg")
+def test_pedacos_de_tv_nao_repetem_imagem(tmp_path):
+    """0.1.18: com quadros B (SPO08), o fim de um pedaço repetia o começo do seguinte e o player deixava
+    a imagem 0,12 a 0,28 s atrás do som."""
+    from lupa_leitor.http_leitor import gerar_pedaco
+
+    bloco, chaves, fim = tmp_path / "b.mp4", [0.0, 6.72, 13.4], 20.0
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=160x120:r=25:d={fim}", "-f", "lavfi",
+                    "-i", f"sine=r=48000:d={fim}", "-c:v", "libx264", "-preset", "veryfast", "-bf", "3", "-x264-params",
+                    "b-pyramid=normal:b-adapt=0:keyint=250:scenecut=0", "-force_key_frames",
+                    ",".join(map(str, chaves)), "-c:a", "aac", str(bloco)], check=True)
+
+    def horarios(arq, tipo):
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", f"{tipo}:0", "-show_entries", "packet=pts_time",
+                            "-of", "csv=p=0", str(arq)], capture_output=True, text=True, check=True)
+        return sorted(float(x.strip(",")) for x in r.stdout.split())
+
+    imagem, som_anterior = [], None
+    for t0, t1 in zip(chaves, [*chaves[1:], fim], strict=True):
+        alvo = tmp_path / "c" / f"{round(t0 * 1000)}.ts"
+        assert gerar_pedaco(bloco, t0, t1 - t0, alvo) == ""
+        imagem += horarios(alvo, "v")
+        som = horarios(alvo, "a")
+        assert som_anterior is None or som[0] - som_anterior < 0.03  # nenhum buraco no som
+        som_anterior = som[-1]
+    passos = [b - a for a, b in zip(imagem, imagem[1:], strict=False)]
+    assert len(imagem) == 500 and min(passos) > 0.035 and max(passos) < 0.045  # todos, uma vez só, em ordem
+    assert not list((tmp_path / "c").glob("*.parcial"))
 
 
 # ── descoberta ───────────────────────────────────────────────────────────────
@@ -329,7 +365,8 @@ def test_mesmo_pedaco_pedido_duas_vezes_ao_mesmo_tempo_e_gerado_uma_vez(tmp_path
     def ffmpeg_lento(cmd, **kw):
         geracoes.append(1)
         time.sleep(0.2)
-        Path(cmd[-1]).write_bytes(b"ts")
+        Path(cmd[-1].replace("%d", "0")).write_bytes(b"ts")
+        Path(cmd[-1].replace("%d", "1")).write_bytes(b"sobra")
         return type("R", (), {"returncode": 0, "stderr": ""})()
 
     alvo = tmp_path / "cache" / "tv" / "2026-12-04" / "140000" / "0.ts"
@@ -352,7 +389,7 @@ def test_ffmpeg_que_demora_nao_deixa_resto(tmp_path, monkeypatch):
     monkeypatch.setattr(http_leitor, "localizar", lambda nome: "ffmpeg")
 
     def ffmpeg_travado(cmd, **kw):
-        Path(cmd[-1]).write_bytes(b"meio")
+        Path(cmd[-1].replace("%d", "0")).write_bytes(b"meio")
         raise subprocess.TimeoutExpired(cmd, 60)
 
     alvo = tmp_path / "c" / "0.ts"
