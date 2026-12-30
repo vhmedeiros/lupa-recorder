@@ -146,7 +146,8 @@ class GerenteDeFontes:
     async def _subir(self, fonte: SourceConfig) -> None:
         await self._recuperar(fonte.slug)
         extras = {}
-        if fonte.url_resolver == UrlResolver.static and fonte.pagina_url:
+        # o canal do lupa-leitor (pasta do legado) não tem link: nem `url_resolver` nem `pagina_url`
+        if getattr(fonte, "url_resolver", None) == UrlResolver.static and fonte.pagina_url:
             extras["ao_trocar_link"] = functools.partial(self._link_trocado, fonte.slug)
         sup = self._criar(
             fonte,
