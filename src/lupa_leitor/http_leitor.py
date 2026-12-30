@@ -4,8 +4,9 @@ duas diferenças — os blocos do legado são MP4/MP3, não `.ts`:
 - a playlist do dia lista **pedaços de ~6 s com URL própria** (`/v1/fatia/<canal>/<dia>/<hhmmss>/<ms>.ts`),
   cortados nos quadros-chave indexados (`indexador.py`);
 - cada pedaço é gerado **na hora** a partir do arquivo original:
-  `ffmpeg -ss <t0> -i bloco.mp4 -t <dur> -c copy -output_ts_offset <t0> -f mpegts` (~30–40 ms; o
-  relógio deslocado mantém os pedaços contínuos dentro do bloco). Cache curto em disco, com teto.
+  `ffmpeg -ss <t0> -i bloco.mp4 -c copy -output_ts_offset <t0>`, fechado no quadro-chave seguinte
+  (~30–40 ms; o relógio deslocado mantém os pedaços contínuos dentro do bloco). Cache curto em disco,
+  com teto.
 
 Prova (F0, 01/12/2026): hls.js 1.7.4 em WebKit e Firefox — salto no segundo exato (±2 quadros,
 mesmo com quadro-chave a cada 10 s), virada entre pedaços e entre blocos sem travar, MP3 idem.
@@ -41,9 +42,18 @@ CACHE_MAX_BYTES = 2 * 1024**3  # teto do cache de pedaços (limpo do mais antigo
 # repetido mas não o vídeo, deixava a voz à frente da imagem. 1 ms cobre o arredondamento (0,5 ms) e
 # fica longe do quadro seguinte (33 ms a 30 fps).
 FOLGA_SALTO_S = 0.001
-# 0.1.17: pasta nova para não servir os pedaços com sobreposição gerados antes; os antigos saem
+# 0.1.18: o fim do pedaço de TV é o quadro-chave seguinte, achado pelo ffmpeg (`-f segment`), e não a
+# duração (`-t`). Com quadros B, o `-t` conta pela ordem de decodificação e deixava passar o começo do
+# pedaço seguinte (0,17 a 0,28 s na SPO08). O hls.js não joga fora a imagem repetida: empurra os quadros,
+# e a imagem ficava 0,12 a 0,28 s atrás do som.
+SOBRA_LEITURA_S = 0.6      # lê um pouco além do corte, para o quadro-chave seguinte aparecer
+ANTES_DO_CORTE_S = 0.02    # procura o quadro-chave a partir daqui (meio quadro a 25 fps)
+# O mpegts empurra o 1º pedaço do bloco (que começa em zero) para não ter horário negativo, e só ele:
+# ficava 0,08 s fora dos outros. Somando 10 s em todos, nenhum fica negativo. O player só usa a diferença.
+BASE_RELOGIO_S = 10
+# Pasta nova a cada mudança no corte, para não servir os pedaços antigos (0.1.17 = v2); eles saem
 # primeiro na limpeza (são os mais velhos, e `limpar_cache` olha a pasta inteira)
-VERSAO_CACHE = "v2"
+VERSAO_CACHE = "v3"
 _trava_cache = threading.Lock()
 # 0.1.11: uma trava por pedaço (64 travas, escolhidas pelo caminho). Dois pedidos do mesmo pedaço:
 # o 2º espera o 1º terminar e usa o arquivo pronto, em vez de gerar de novo.
@@ -126,11 +136,21 @@ def _ts(segundos: float) -> str:
 def comando_fatia(ffmpeg: str, arquivo: Path, t0: float, dur: float, saida: Path) -> list[str]:
     """O salto e o relógio deslocado usam o MESMO valor (t0 + folga): o carimbo de cada quadro fica
     igual em todos os pedaços do bloco, e o pedaço começa no quadro-chave do corte, sem repetir o fim
-    do anterior (ver FOLGA_SALTO_S)."""
+    do anterior (ver FOLGA_SALTO_S).
+
+    TV: o pedaço termina no quadro-chave seguinte (ver SOBRA_LEITURA_S). O ffmpeg escreve o pedaço em
+    `saida` com `0` no lugar de `%d` e a sobra em `1` (ver `gerar_pedaco`). Rádio (MP3) não tem
+    quadro-chave nem quadro B: segue pela duração, direto em `saida`."""
     salto = t0 + FOLGA_SALTO_S
-    return [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-            "-ss", f"{salto:.3f}", "-i", str(arquivo), "-t", f"{dur:.3f}", "-map", "0", "-c", "copy",
-            "-output_ts_offset", f"{salto:.3f}", "-f", "mpegts", str(saida)]
+    radio = arquivo.suffix.lower() == ".mp3"
+    leitura = dur if radio else dur + SOBRA_LEITURA_S
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+           "-ss", f"{salto:.3f}", "-i", str(arquivo), "-t", f"{leitura:.3f}", "-map", "0", "-c", "copy",
+           "-output_ts_offset", f"{salto + BASE_RELOGIO_S:.3f}"]
+    if radio:
+        return [*cmd, "-f", "mpegts", str(saida)]
+    return [*cmd, "-f", "segment", "-segment_format", "mpegts",
+            "-segment_times", f"{max(dur - ANTES_DO_CORTE_S, 0.001):.3f}", str(saida)]
 
 
 def limpar_cache(pasta: Path, teto: int = CACHE_MAX_BYTES, *, agora_ts: float | None = None) -> None:
@@ -178,9 +198,13 @@ def gerar_pedaco(arquivo: Path, t0: float, dur: float, alvo: Path, *, rodar=subp
         if not ffmpeg:
             return "ffmpeg não encontrado no leitor"
         alvo.parent.mkdir(parents=True, exist_ok=True)
-        temporario = alvo.with_suffix(f".{threading.get_ident()}.parcial")
+        # TV: o ffmpeg troca o %d por 0 (o pedaço), 1, 2… (a sobra, apagada no fim)
+        radio = arquivo.suffix.lower() == ".mp3"
+        nome = f"{alvo.stem}.{threading.get_ident()}"
+        temporario = alvo.with_name(f"{nome}.parcial" if radio else f"{nome}-0.parcial")
+        saida = temporario if radio else alvo.with_name(f"{nome}-%d.parcial")
         try:
-            r = rodar(comando_fatia(ffmpeg, arquivo, t0, dur, temporario), capture_output=True, text=True, timeout=60)
+            r = rodar(comando_fatia(ffmpeg, arquivo, t0, dur, saida), capture_output=True, text=True, timeout=60)
             if r.returncode != 0 or not temporario.is_file():
                 return (r.stderr or "")[-300:] or f"ffmpeg saiu com {r.returncode}"
             temporario.replace(alvo)
@@ -190,7 +214,8 @@ def gerar_pedaco(arquivo: Path, t0: float, dur: float, alvo: Path, *, rodar=subp
         except OSError as exc:
             return "" if alvo.is_file() else str(exc)
         finally:
-            _apagar(temporario)
+            for resto in alvo.parent.glob(f"{nome}[-.]*parcial"):
+                _apagar(resto)
 
 
 class HandlerLeitor(_HandlerHttp):
